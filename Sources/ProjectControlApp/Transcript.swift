@@ -130,6 +130,7 @@ struct Transcript: View {
     @State private var limit = Self.page
     /// Whether the scroll bar takes room, where macOS always shows it.
     @State private var scrolls = false
+    @State private var places = FoundPlaces()
     @AppStorage(Self.showsStepsKey) private var showsSteps = false
 
     /// Every step stands there instead of "Read 4 files".
@@ -176,7 +177,8 @@ struct Transcript: View {
             if scrolls != (new.content > new.visible) { scrolls.toggle() }
             // Only a scroll moves away from the end; growing text does not.
             if old.content == new.content, old.visible == new.visible { isAtEnd = new.isAtEnd }
-            else if isAtEnd { position.scrollTo(edge: .bottom) }
+            // What was found stays in sight.
+            else if isAtEnd, search.current == nil { position.scrollTo(edge: .bottom) }
         }
         .onChange(of: session.writtenCount) { isAtEnd = true; position.scrollTo(edge: .bottom) }
         .task(id: Hit(row: search.current, words: search.words)) {
@@ -184,11 +186,14 @@ struct Transcript: View {
             isAtEnd = false
             limit = max(limit, session.rows.count - index + 10)
             // Only what is there can be gone to: the row first, and then the
-            // words in it, once it has opened for them.
-            for wait in [20, 60, 200] {
+            // words in it, once it has opened for them. A Mac that has much to
+            // do may take longer to draw them.
+            for wait in [20, 60, 200, 500, 1_000, 2_000, 4_000] {
+                let isDrawn = places.isDrawn
                 try? await Task.sleep(for: .milliseconds(wait))
                 guard !Task.isCancelled else { return }
                 if wait == 20 { position.scrollTo(id: id, anchor: .center) } else { proxy.scrollTo(ConversationSearch.place, anchor: .center) }
+                if isDrawn, wait >= 200 { return }
             }
         }
         .overlay(alignment: .bottom) {
@@ -201,6 +206,7 @@ struct Transcript: View {
                 .buttonStyle(.plain).padding(.bottom, 10).help("Go to the end").accessibilityLabel("Go to the end")
             }
         }
+        .environment(\.foundPlaces, places)
         .accessibilityIdentifier("project-control.transcript")
         }
     }

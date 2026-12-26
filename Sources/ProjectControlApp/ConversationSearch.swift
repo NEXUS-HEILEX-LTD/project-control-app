@@ -145,14 +145,28 @@ extension EnvironmentValues {
     @Entry var searched: String?
     /// The first place that holds them is in here.
     @Entry var holdsPlace = true
+    @Entry var foundPlaces: FoundPlaces?
+}
+
+/// Whether the place the page goes to has been drawn: before that, nothing can
+/// go there.
+@MainActor final class FoundPlaces {
+    fileprivate(set) var count = 0
+    var isDrawn: Bool { count > 0 }
 }
 
 /// Marks the place the page goes to when something is found.
 struct FoundPlace: ViewModifier {
     let isHere: Bool
     @Environment(\.holdsPlace) private var holdsPlace
+    @Environment(\.foundPlaces) private var places
     func body(content: Content) -> some View {
-        content.background { if isHere, holdsPlace { Color.clear.id(ConversationSearch.place).accessibilityHidden(true) } }
+        content.background {
+            if isHere, holdsPlace {
+                Color.clear.id(ConversationSearch.place).accessibilityHidden(true)
+                    .onAppear { places?.count += 1 }.onDisappear { places?.count -= 1 }
+            }
+        }
     }
 }
 

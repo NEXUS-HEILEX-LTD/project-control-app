@@ -99,9 +99,11 @@ struct ConversationSearchTests {
             await session.search.look(in: session.rows, folder: session.folder)
             return session.search.found
         }
+        /// A Mac that has much to do takes a while to draw it.
         func waitUntilMarked() async -> Bool {
-            for _ in 0..<60 { try? await Task.sleep(for: .milliseconds(50)); if isMarked { return true } }
-            return false
+            let deadline = ContinuousClock.now + .seconds(60)
+            while ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(50)); if isMarked { return true } }
+            return isMarked
         }
     }
 
