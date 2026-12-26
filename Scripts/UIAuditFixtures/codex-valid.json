@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "project-control.codex-export.v1",
+  "provider": "codex",
+  "export": {
+    "id": "ui-audit-export",
+    "createdAt": "2026-08-30T12:00:00Z",
+    "coverage": "complete",
+    "truncated": false,
+    "recordCount": 1,
+    "cursor": "ui-audit-cursor",
+    "authorization": "active"
+  },
+  "capabilities": [
+    {"name": "tasks", "version": 1, "access": "granted", "required": true},
+    {"name": "sessions", "version": 1, "access": "granted", "required": true},
+    {"name": "workspaces", "version": 1, "access": "granted", "required": false},
+    {"name": "evidence", "version": 1, "access": "granted", "required": false}
+  ],
+  "records": [
+    {
+      "id": "ui-audit-event",
+      "type": "session",
+      "taskID": "ui-audit-native-task",
+      "sessionID": "ui-audit-native-session",
+      "observedAt": "2026-08-30T11:58:00Z",
+      "effectiveAt": "2026-08-30T11:57:00Z",
+      "activity": "active",
+      "sessionLifecycle": "running"
+    }
+  ]
+}

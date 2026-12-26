@@ -1,0 +1,49 @@
+name: Representative portfolio soak
+
+on:
+  workflow_dispatch:
+    inputs:
+      repositories:
+        description: Number of synthetic Git repositories (maximum 1000)
+        required: true
+        default: "500"
+      iterations:
+        description: Scan and inspection iterations (maximum 50)
+        required: true
+        default: "10"
+  schedule:
+    - cron: "23 7 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: representative-portfolio-soak
+  cancel-in-progress: false
+
+jobs:
+  soak:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - name: Check out exact revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Run bounded scan and inspection soak
+        env:
+          PROJECT_CONTROL_PERFORMANCE_REPOSITORIES: ${{ inputs.repositories || '500' }}
+          PROJECT_CONTROL_PERFORMANCE_ITERATIONS: ${{ inputs.iterations || '10' }}
+          PROJECT_CONTROL_PERFORMANCE_MAXIMUM_MILLISECONDS: "120000"
+          PROJECT_CONTROL_PERFORMANCE_EVIDENCE_DIRECTORY: ${{ github.workspace }}/.build/performance-evidence
+        run: |
+          mkdir -m 700 .build
+          ./Scripts/performance-soak.sh
+      - name: Retain performance evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: project-control-performance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .build/performance-evidence/
+          if-no-files-found: warn
+          retention-days: 30

@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    name: Static and manifest checks
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - name: Check out exact revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify source, shell, package, and manifests
+        run: ./Scripts/verify-static.sh
+
+  full-xcode:
+    name: Full Xcode build, tests, bundle, and smoke
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Check out exact revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build and test with selected full Xcode
+        timeout-minutes: 30
+        run: |
+          set -eu
+          # If the gate stalls, keep evidence of where (TODO.md, CI timeouts).
+          ./Scripts/sample-stuck-processes.sh 600 "$RUNNER_TEMP/stuck-samples" &
+          ./Scripts/full-xcode-gate.sh
+      - name: Upload samples of stuck processes
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: stuck-samples-full-xcode
+          path: ${{ runner.temp }}/stuck-samples
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Exercise packaged first launch and relaunch
+        run: ./Scripts/smoke-distribution.sh .build/ProjectControl.app
+      - name: Exercise sessions, planning, and commands to all projects with stand-ins
+        run: ./Scripts/smoke-workspace.sh .build/ProjectControl.app
+
+  representative-scan:
+    name: Representative portfolio performance smoke
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Check out exact revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Scan and inspect a bounded synthetic portfolio
+        env:
+          PROJECT_CONTROL_PERFORMANCE_REPOSITORIES: "50"
+          PROJECT_CONTROL_PERFORMANCE_ITERATIONS: "2"
+          PROJECT_CONTROL_PERFORMANCE_MAXIMUM_MILLISECONDS: "60000"
+        timeout-minutes: 20
+        run: |
+          set -eu
+          ./Scripts/sample-stuck-processes.sh 480 "$RUNNER_TEMP/stuck-samples" &
+          ./Scripts/performance-soak.sh
+      - name: Upload samples of stuck processes
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: stuck-samples-representative-scan
+          path: ${{ runner.temp }}/stuck-samples
+          if-no-files-found: ignore
+          retention-days: 7

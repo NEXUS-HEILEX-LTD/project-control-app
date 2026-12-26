@@ -1,0 +1,195 @@
+name: Signed and notarized release candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version matching both the v-prefixed tag and Info.plist
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Credential-free source and distribution preflight
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Validate release dispatch
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -eu
+          if ! printf '%s\n' "$RELEASE_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Release version must contain exactly three numeric components." >&2
+            exit 64
+          fi
+          if [ "$GITHUB_REF" != "refs/tags/v$RELEASE_VERSION" ]; then
+            echo "Release workflow must run from tag v$RELEASE_VERSION." >&2
+            exit 65
+          fi
+      - name: Check out exact revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify source version matches the tag
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -eu
+          source_version=$(/usr/libexec/PlistBuddy \
+            -c 'Print :CFBundleShortVersionString' \
+            Resources/ProjectControl-Info.plist)
+          if [ "$source_version" != "$RELEASE_VERSION" ]; then
+            echo "Info.plist version $source_version does not match $RELEASE_VERSION." >&2
+            exit 65
+          fi
+      - name: Run the full Xcode gate
+        run: ./Scripts/full-xcode-gate.sh
+      - name: Exercise the packaged application twice
+        run: ./Scripts/smoke-distribution.sh .build/ProjectControl.app
+
+  notarize:
+    name: Build, sign, notarize, and staple
+    needs: preflight
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: release
+    steps:
+      - name: Check out exact revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify static release inputs
+        run: ./Scripts/verify-static.sh
+      - name: Import ephemeral release credentials and notarize
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          SIGNING_IDENTITY: ${{ secrets.DEVELOPER_ID_APPLICATION_IDENTITY }}
+          SIGNING_P12_BASE64: ${{ secrets.DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          SIGNING_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_P12_PASSWORD }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          NOTARY_PRIVATE_KEY_BASE64: ${{ secrets.APPLE_NOTARY_PRIVATE_KEY_BASE64 }}
+          PROJECT_CONTROL_TEAM_ID: ${{ vars.PROJECT_CONTROL_TEAM_ID }}
+        run: |
+          set -eu
+          if [ "$GITHUB_REF" != "refs/tags/v$RELEASE_VERSION" ]; then
+            echo "Release workflow must run from tag v$RELEASE_VERSION." >&2
+            exit 65
+          fi
+          : "${SIGNING_IDENTITY:?Missing Developer ID identity secret.}"
+          : "${SIGNING_P12_BASE64:?Missing Developer ID certificate secret.}"
+          : "${SIGNING_P12_PASSWORD:?Missing certificate password secret.}"
+          : "${NOTARY_KEY_ID:?Missing notary API key ID secret.}"
+          : "${NOTARY_ISSUER_ID:?Missing notary API issuer ID secret.}"
+          : "${NOTARY_PRIVATE_KEY_BASE64:?Missing notary API private key secret.}"
+          : "${PROJECT_CONTROL_TEAM_ID:?Missing the PROJECT_CONTROL_TEAM_ID repository variable (expected Developer ID Team ID).}"
+
+          credential_directory=$(mktemp -d "$RUNNER_TEMP/project-control-release.XXXXXX")
+          release_keychain="$credential_directory/release.keychain-db"
+          certificate="$credential_directory/developer-id.p12"
+          notary_key="$credential_directory/AuthKey_$NOTARY_KEY_ID.p8"
+          keychain_password=$(openssl rand -hex 32)
+          notary_profile="project-control-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+
+          # Restore the user keychain search list afterwards (it matters on a
+          # self-hosted runner), and stop after cleaning up on a signal.
+          original_keychains=$(security list-keychains -d user | sed -e 's/^ *"//' -e 's/"$//')
+          cleanup() {
+            if [ -n "$original_keychains" ]; then
+              printf '%s\n' "$original_keychains" | tr '\n' '\0' | xargs -0 security list-keychains -d user -s >/dev/null 2>&1 || true
+            fi
+            security delete-keychain "$release_keychain" >/dev/null 2>&1 || true
+            rm -rf "$credential_directory"
+          }
+          trap cleanup EXIT
+          trap 'cleanup; exit 130' INT TERM
+
+          printf '%s' "$SIGNING_P12_BASE64" | /usr/bin/base64 -D > "$certificate"
+          printf '%s' "$NOTARY_PRIVATE_KEY_BASE64" | /usr/bin/base64 -D > "$notary_key"
+          chmod 600 "$certificate" "$notary_key"
+
+          security create-keychain -p "$keychain_password" "$release_keychain"
+          security set-keychain-settings -lut 21600 "$release_keychain"
+          security unlock-keychain -p "$keychain_password" "$release_keychain"
+          security list-keychains -d user -s "$release_keychain"
+          security import "$certificate" \
+            -k "$release_keychain" \
+            -P "$SIGNING_P12_PASSWORD" \
+            -T /usr/bin/codesign \
+            -T /usr/bin/security
+          security set-key-partition-list \
+            -S apple-tool:,apple:,codesign: \
+            -s \
+            -k "$keychain_password" \
+            "$release_keychain"
+          security find-identity -v -p codesigning "$release_keychain" \
+            | grep -Fq "\"$SIGNING_IDENTITY\""
+
+          xcrun notarytool store-credentials "$notary_profile" \
+            --key "$notary_key" \
+            --key-id "$NOTARY_KEY_ID" \
+            --issuer "$NOTARY_ISSUER_ID" \
+            --keychain "$release_keychain" \
+            --validate
+
+          # The certificate, its password, and the notary key now live only in
+          # the ephemeral keychain. Remove every copy so the build, dependency
+          # resolution, and the candidate code the verification gates execute
+          # never inherit them.
+          rm -f "$certificate" "$notary_key"
+          unset SIGNING_P12_BASE64 SIGNING_P12_PASSWORD NOTARY_PRIVATE_KEY_BASE64
+
+          PROJECT_CONTROL_SIGNING_IDENTITY="$SIGNING_IDENTITY" \
+          PROJECT_CONTROL_NOTARY_PROFILE="$notary_profile" \
+          PROJECT_CONTROL_NOTARY_KEYCHAIN="$release_keychain" \
+          PROJECT_CONTROL_RELEASE_VERSION="$RELEASE_VERSION" \
+          PROJECT_CONTROL_ARTIFACT_DIRECTORY="$GITHUB_WORKSPACE/.build/release-artifacts" \
+            ./Scripts/package-release.sh
+      - name: Upload verified release evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ProjectControl-${{ inputs.version }}-notarized
+          path: .build/release-artifacts/
+          if-no-files-found: error
+          retention-days: 30
+
+  clean-machine:
+    name: Fresh-runner release verification (${{ matrix.os }})
+    needs: notarize
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-15
+          - macos-15-intel
+          - macos-26
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: Check out verification scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Download notarized release evidence
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ProjectControl-${{ inputs.version }}-notarized
+          path: .build/clean-machine-artifact
+      - name: Verify on a runner that did not build the archive
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          PROJECT_CONTROL_TEAM_ID: ${{ vars.PROJECT_CONTROL_TEAM_ID }}
+        run: |
+          set -eu
+          : "${PROJECT_CONTROL_TEAM_ID:?Missing the PROJECT_CONTROL_TEAM_ID repository variable (expected Developer ID Team ID).}"
+          ./Scripts/verify-clean-machine.sh \
+            ".build/clean-machine-artifact/ProjectControl-$RELEASE_VERSION-macOS.zip" \
+            ".build/clean-machine-artifact/SHA256SUMS"
