@@ -134,7 +134,7 @@ struct SessionPage: View {
             if let problem = session.problem {
                 Notice(text: problem) { Button("Dismiss") { session.problem = nil } }.accessibilityIdentifier("project-control.session.problem")
             }
-            if let notice = sessions.notice { Notice(text: notice) { Button("Dismiss") { sessions.notice = nil } } }
+            SessionNotice(sessions: sessions)
             if !center.isOn { WorkspaceProblem(workspace: model.workspace); ConnectCard(sessions: sessions, workspace: model.workspace) }
             if !session.lacksSignIn { SignInNotice(workspace: model.workspace, center: center, provider: session.provider) }
             if session.hasRequest || session.openPlan != nil { asks.environment(\.asksFitWindow, true) }
@@ -261,7 +261,7 @@ struct SessionPage: View {
     /// Lets go of the session here first: two places would mix it up.
     private func moveOut() {
         guard let native = session.nativeID else { return }
-        let record = listed ?? AgentSessionRecord(provider: session.provider, nativeID: native, title: session.title, folder: session.folder, activity: .past)
+        let record = SessionOpenAction.released(listed ?? AgentSessionRecord(provider: session.provider, nativeID: native, title: session.title, folder: session.folder, activity: .past))
         Task {
             await center.release(session)
             sessions.openInTool(record)

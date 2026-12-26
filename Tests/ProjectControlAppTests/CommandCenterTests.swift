@@ -319,7 +319,19 @@ struct CommandCenterTests {
         tool.say.yield(.returned([try await send("three")]))
         #expect(await place.waitUntil { !session.isWorking && session.draft.text == "three" })
 
-        _ = try await send("four")
+        // A turn can end before the tool has read what came meanwhile.
+        let four = try await send("four")
+        tool.say.yield(.phase(.working(since: Date())))
+        tool.say.yield(.read(four.entry(.sent), id: four.id, at: Date()))
+        #expect(await place.waitUntil { session.phase.isWorking && !session.isStarting })
+        session.send(text: "five")
+        #expect(await place.waitUntil { tool.prompts.last?.text == "five" })
+        let before = session.changeCount
+        tool.say.yield(.entry(TimelineEntry(id: "end of four", date: Date(), content: .turnEnd(TimelineTurnEnd(.finished)))))
+        tool.say.yield(.phase(.idle))
+        #expect(await place.waitUntil { session.changeCount > before && !session.phase.isWorking })
+        #expect(session.isWorking && session.activity == .working, "The next one is with the tool already")
+
         await session.close()
         #expect(!session.isWorking, "What is closed does not work")
         await center.shutdown()

@@ -9,7 +9,7 @@ public actor ReadOnlyMCPServer {
     /// server does not implement.
     public static let protocolVersion = supportedProtocolVersions[0]
     /// Reported as serverInfo.version; matches the app's CFBundleShortVersionString.
-    public static let serverVersion = "0.2.0"
+    public static let serverVersion = "0.3.0"
     public static let maximumPageSize = 100
     public static let maximumEvidencePageSize = 50
     public static let maximumPaginationOffset = 1_000_000

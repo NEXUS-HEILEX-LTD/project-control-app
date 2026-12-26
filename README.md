@@ -10,6 +10,13 @@ Project Control is open source under the [MIT License](LICENSE). It is an indepe
 neither made nor endorsed by OpenAI or Anthropic. Codex, Claude, and Claude Code are names of
 their products.
 
+## See how it works
+
+[![The video: one app for all your Claude Code and Codex projects](Docs/Images/how-to-video.jpg)](https://nexus-heilex-ltd.github.io/project-control-app/)
+
+The [video](https://nexus-heilex-ltd.github.io/project-control-app/) shows in under two
+minutes how to use it, and the page has the same steps to read.
+
 ## What you see
 
 - **One command for all projects.** Write on Home what you want, such as "Finish all projects
@@ -102,8 +109,14 @@ decide when it is Done. Public MCP remains read-only.
 
 ## Install
 
-You need macOS 15 or newer, Xcode 26 or its Command Line Tools, and Codex, Claude Code, or
-both. Build the app in a copy of this repository:
+You need macOS 15 or newer, and Codex, Claude Code, or both.
+
+**Download it:** take the `.zip` file from the [latest release](../../releases/latest), unzip
+it, and move the app to Applications. It is not signed with an Apple Developer ID, so macOS
+refuses to open it the first time: choose **Open Anyway** in System Settings → Privacy &
+Security.
+
+**Or build it yourself,** with Xcode 26 or its Command Line Tools, in a copy of this repository:
 
 ```sh
 ./Scripts/build-app.sh release
@@ -111,9 +124,8 @@ open .build/ProjectControl.app
 ```
 
 To keep it, move `.build/ProjectControl.app` to Applications. An app you built yourself opens
-at once. One that you downloaded is not signed with an Apple Developer ID, so macOS refuses to
-open it the first time: choose **Open Anyway** in System Settings → Privacy & Security. The
-[release notes](Docs/RELEASE_NOTES_v0.3.0.md) say what is new and what is still open.
+at once. The [release notes](Docs/RELEASE_NOTES_v0.3.0.md) say what is new and what is still
+open.
 
 ## Local development
 

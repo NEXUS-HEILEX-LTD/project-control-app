@@ -81,7 +81,7 @@ struct ProjectPage: View {
         TimelineView(.everyMinute) { _ in
             Page { width in
                 if let goal { Text(ApplicationVisibleText.shown(goal)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled).help("The goal of this project") }
-                if let notice = sessions.notice { Notice(text: notice) { Button("Dismiss") { sessions.notice = nil } } }
+                SessionNotice(sessions: sessions)
                 if let failure = item?.repositories.first?.failure { Notice("This repository could not be read: " + RepositoryText.reason(failure)) }
                 requests
                 facts

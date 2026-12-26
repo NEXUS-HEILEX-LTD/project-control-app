@@ -1,8 +1,11 @@
 # Workspace guide
 
+A [video](https://nexus-heilex-ltd.github.io/project-control-app/) shows the first steps in under
+two minutes. This guide has all of it.
+
 ## Set up
 
-1. Build and open `.build/ProjectControl.app`. It opens on Home.
+1. Open the app. The [README](../README.md#install) says how to get it. It opens on Home.
 2. Press **Connect**. Beside it stands which program it will run for each tool. From
    then on you can write on Home, and the sessions of the Codex and Claude Code you
    installed are listed. Where nobody is signed in to one of them, a window comes up to do
@@ -304,7 +307,17 @@ A session that is open in a terminal right now is shown as it goes on, and says 
 - **Move it here** ends Claude Code in that terminal and goes on in this window. Claude
   Code saves everything before it ends.
 - **Continue in a copy** leaves the one there as it is.
-- **Show it** brings its window to the front.
+- **Show it** goes to that very session, and brings nothing else forward in its place:
+  - In Terminal and iTerm2 it brings up the session's tab. For that, the terminal opens a
+    window of its own for a moment: the few lines that choose the tab run there, and the
+    window closes again. Terminal needs no new permission for this, because an app may
+    script itself.
+  - A session of the Claude app opens there by the link that `/desktop` uses.
+  - In VS Code, Cursor, and other editors built from it, the window of the session's folder
+    comes forward. The terminal or panel inside it is for you to pick.
+  - Anywhere else, and inside tmux, screen, or SSH, it says that it cannot choose, and names
+    the folder and the terminal, such as `ttys004`. Where an app can be brought forward,
+    a button does that.
 
 A chat that is working in the Codex app can be read here, copied, or shown there. Once its
 turn is over, you can write to it from here.

@@ -18,7 +18,14 @@ final class SessionCenter: ObservableObject {
     /// What connecting brought, until the owner has read it.
     @Published var greeting: String?
     /// Why the last click could not do what its button says.
-    @Published var notice: String?
+    @Published var notice: String? { didSet { offered = nil } }
+    /// The app of that notice, where bringing it forward is the step that is left.
+    @Published private(set) var offered: OfferedApp?
+    struct OfferedApp: Equatable { var processID: Int32; var name: String }
+    /// What opening a session does on the screen.
+    var screen = SessionScreen()
+    /// The terminal devices whose tab is being chosen right now.
+    private var choosing: Set<String> = []
 
     /// Repositories as last read, by checkout path. Set by the portfolio model.
     var repositories: [String: RepositoryStatus] = [:] { didSet { if repositories != oldValue { rebuild() } } }
@@ -260,33 +267,77 @@ final class SessionCenter: ObservableObject {
         markSeen(session)
     }
 
-    /// Opens a session in the app it runs in, or in its tool.
-    func openInTool(_ session: AgentSessionRecord) {
+    /// Opens a session in the window it runs in, or in its tool. Returns what
+    /// is still being done, where an app has to answer first.
+    @discardableResult
+    func openInTool(_ session: AgentSessionRecord) -> Task<Void, Never>? {
         notice = nil
-        switch SessionOpenAction.forSession(session, claudeExecutable: workspace.state.preferences.claudeExecutable) {
+        switch SessionOpenAction.forSession(session, claudeExecutable: workspace.state.preferences.claudeExecutable, host: screen.host) {
         case let .openLink(link):
-            guard NSWorkspace.shared.open(link) else {
-                notice = "Codex did not open. Open the ChatGPT app and find the chat there."; return
+            guard screen.open(link) else {
+                notice = link.scheme == "codex" ? "Codex did not open. Open the ChatGPT app and find the chat there."
+                    : "The Claude app did not open. Find the session there."
+                return nil
             }
-        case let .showApp(processID):
-            guard let app = NSRunningApplication(processIdentifier: processID), let bundle = app.bundleURL else {
-                notice = "The window this session runs in is gone."; return
+        case let .showTab(tabs, tty, processID):
+            return Task { await choose(tabs, tty, processID, for: session) }
+        case let .showFolder(folder, processID, note):
+            return Task {
+                guard await screen.openIn(URL(fileURLWithPath: folder, isDirectory: true), processID, true) else {
+                    notice = "The window this session runs in is gone."; return
+                }
+                notice = note
+                markSeen(session)
             }
-            let name = app.localizedName ?? "The app"
-            // The same request as a click in the Dock. `activate` is refused
-            // while a third app is in front, as it is from the menu bar.
-            NSWorkspace.shared.openApplication(at: bundle, configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
-                guard error != nil else { return }
-                Task { @MainActor in self?.notice = "\(name) could not be brought to the front." }
-            }
+        case let .offerApp(processID, name, note):
+            notice = note
+            offered = OfferedApp(processID: processID, name: name)
+            return nil
         case let .runInTerminal(command):
             guard workspace.openInTerminal(command: command) else {
-                notice = "Terminal could not be opened."; return
+                notice = "Terminal could not be opened."; return nil
             }
         case let .unavailable(reason):
-            notice = reason; return
+            notice = reason; return nil
         }
         markSeen(session)
+        return nil
+    }
+
+    /// Has the terminal itself choose the tab, then brings it forward. Nothing
+    /// comes to the front unless that very tab was chosen.
+    private func choose(_ tabs: TerminalTabs, _ tty: String, _ processID: Int32, for session: AgentSessionRecord) async {
+        // A second click while the first is under way would open another window.
+        guard choosing.insert(tty).inserted else { return }
+        defer { choosing.remove(tty) }
+        var answer: TerminalTabs.Answer?
+        if let files = tabs.files(choosing: tty), let folder = workspace.makeScriptFolder(files),
+           await screen.openIn(folder.appendingPathComponent(TerminalTabs.commandName), processID, false) {
+            answer = await TerminalTabs.answer(in: folder, within: screen.patience)
+        }
+        var problem = ""
+        switch answer {
+        case .shown:
+            guard await screen.bringForward(processID) else { notice = "\(tabs.name) could not be brought to the front."; return }
+            markSeen(session)
+            return
+        case .missing:
+            notice = "\(tabs.name) has no tab on \(tty) any more. The session may have ended or moved."
+            return
+        case let .failed(number): problem = number.map { " (error \($0))" } ?? ""
+        case nil: break
+        }
+        notice = "\(tabs.name) did not choose the tab\(problem). Look there for “\(SessionText.place(session.folder))”, on \(tty)."
+        offered = OfferedApp(processID: processID, name: tabs.name)
+    }
+
+    /// The step a notice offers: the app comes forward with what is in front there.
+    @discardableResult
+    func bringForward(_ app: OfferedApp) -> Task<Void, Never> {
+        notice = nil
+        return Task {
+            if await !screen.bringForward(app.processID) { notice = "\(app.name) could not be brought to the front." }
+        }
     }
 
     /// Ends a session in the terminal it is open in, so that it goes on here.

@@ -244,6 +244,12 @@ struct TerminalCommandTests {
         let empty = parent.appendingPathComponent(WorkspaceModel.openScriptDirectoryPrefix + UUID().uuidString)
         try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: false)
         #expect(WorkspaceModel.removeOpenScriptDirectory(empty))
+        // The one that chose a terminal's tab holds its script and the answer too.
+        let chose = try makeScriptFolder(in: parent)
+        for name in [TerminalTabs.commandName, TerminalTabs.scriptName, TerminalTabs.answerName] {
+            try Data().write(to: chose.appendingPathComponent(name))
+        }
+        #expect(WorkspaceModel.removeOpenScriptDirectory(chose) && !exists(chose))
 
         let withExtra = try makeScriptFolder(in: parent, extraFile: true)
         #expect(!WorkspaceModel.removeOpenScriptDirectory(withExtra) && exists(withExtra.appendingPathComponent("notes.txt")))

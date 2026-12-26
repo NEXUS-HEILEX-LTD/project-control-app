@@ -87,9 +87,7 @@ struct HomeView: View {
         if !center.isOn { if hasFolders { ConnectCard(sessions: sessions, workspace: workspace) } else { SetupSteps(model: model) } }
         if sessions.isEnabled, !problems.isEmpty || sessions.notice != nil || model.repositoryProblem != nil {
             VStack(spacing: 8) {
-                if let notice = sessions.notice {
-                    Notice(text: notice) { Button("Dismiss") { sessions.notice = nil } }
-                }
+                SessionNotice(sessions: sessions)
                 ForEach(problems, id: \.self) { problem in
                     Notice(text: problem) { Button("Settings") { model.open(.settings) } }
                 }

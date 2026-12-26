@@ -317,25 +317,36 @@ final class WorkspaceModel: ObservableObject {
     /// Runs a command built by one of the two functions above in a new
     /// Terminal window.
     func openInTerminal(command: String) -> Bool {
+        guard let directory = makeScriptFolder([(Self.openScriptName, "#!/bin/sh\n\(command)\n")]) else { return false }
+        guard NSWorkspace.shared.open(directory.appendingPathComponent(Self.openScriptName)) else {
+            Self.removeOpenScriptDirectory(directory)
+            return false
+        }
+        return true
+    }
+    /// Puts the files of a script into a new folder of their own, the first one
+    /// ready to run, and takes the folder away a while later.
+    func makeScriptFolder(_ files: [(name: String, text: String)]) -> URL? {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(Self.openScriptDirectoryPrefix + UUID().uuidString, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                 attributes: [.posixPermissions: 0o700])
-            let script = directory.appendingPathComponent(Self.openScriptName)
-            try Data("#!/bin/sh\n\(command)\n".utf8).write(to: script, options: [.withoutOverwriting])
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
-            guard NSWorkspace.shared.open(script) else { throw CocoaError(.fileReadUnknown) }
-            // Terminal reads the script as it opens it; a shell that is still
+            for (index, file) in files.enumerated() {
+                let url = directory.appendingPathComponent(file.name)
+                try Data(file.text.utf8).write(to: url, options: [.withoutOverwriting])
+                try FileManager.default.setAttributes([.posixPermissions: index == 0 ? 0o700 : 0o600], ofItemAtPath: url.path)
+            }
+            // Terminal reads a script as it opens it; a shell that is still
             // running keeps its open file, so the folder can go shortly after.
             Task {
                 try? await Task.sleep(for: Self.openScriptRemovalDelay)
                 Self.removeOpenScriptDirectory(directory)
             }
-            return true
+            return directory
         } catch {
             Self.removeOpenScriptDirectory(directory)
-            return false
+            return nil
         }
     }
     /// Project Control's own empty folder for Manager conversations. Tests and
@@ -350,9 +361,11 @@ final class WorkspaceModel: ObservableObject {
     }
     nonisolated static let openScriptDirectoryPrefix = "project-control-open-"
     nonisolated static let openScriptName = "resume-claude-session.command"
+    /// Every file that such a folder may hold.
+    nonisolated static let openScriptNames: Set = [openScriptName, TerminalTabs.commandName, TerminalTabs.scriptName, TerminalTabs.answerName]
     nonisolated static let openScriptRemovalDelay: Duration = .seconds(60)
-    /// Removes one folder made by `openInTerminal`: only a real directory
-    /// named with the prefix and a UUID that holds nothing but the script.
+    /// Removes one folder made by `makeScriptFolder`: only a real directory
+    /// named with the prefix and a UUID that holds nothing but script files.
     @discardableResult
     nonisolated static func removeOpenScriptDirectory(_ directory: URL) -> Bool {
         let name = directory.lastPathComponent
@@ -361,12 +374,11 @@ final class WorkspaceModel: ObservableObject {
               let values = try? directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
               values.isDirectory == true, values.isSymbolicLink != true,
               let contents = try? FileManager.default.contentsOfDirectory(atPath: directory.path),
-              contents.allSatisfy({ $0 == openScriptName }) else { return false }
-        if !contents.isEmpty {
-            let script = directory.appendingPathComponent(openScriptName)
-            guard let scriptValues = try? script.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-                  scriptValues.isRegularFile == true, scriptValues.isSymbolicLink != true,
-                  unlink(script.path) == 0 else { return false }
+              contents.allSatisfy(openScriptNames.contains) else { return false }
+        for file in contents.map(directory.appendingPathComponent) {
+            guard let fileValues = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  fileValues.isRegularFile == true, fileValues.isSymbolicLink != true,
+                  unlink(file.path) == 0 else { return false }
         }
         return rmdir(directory.path) == 0
     }
@@ -732,6 +744,9 @@ final class WorkspaceModel: ObservableObject {
         } else { state.runtime.messages.append(RuntimeMessage(conversationID: conversationID, runID: runID, role: "assistant", text: text)) }
     }
     private func finish(runID: String, status: AgentRunStatus, result: String?, structuredOutput: RuntimeJSON?) {
+        // One that is stopped right as it begins is over before its tool has
+        // ended, and holds nothing up from then on.
+        startingRunIDs.remove(runID)
         let context = managerContexts.removeValue(forKey: runID)
         var candidate = state
         guard let index = candidate.runtime.runs.firstIndex(where: { $0.id == runID }) else { return }

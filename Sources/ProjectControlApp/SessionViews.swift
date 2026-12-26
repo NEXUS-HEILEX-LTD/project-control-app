@@ -61,6 +61,21 @@ enum SessionText {
     }
 }
 
+/// Why the last click on a session could not do all it says, with the step
+/// that is left where there is one.
+struct SessionNotice: View {
+    @ObservedObject var sessions: SessionCenter
+
+    var body: some View {
+        if let notice = sessions.notice {
+            Notice(text: notice) {
+                if let app = sessions.offered { Button("Show \(app.name)") { sessions.bringForward(app) } }
+                Button("Dismiss") { sessions.notice = nil }
+            }
+        }
+    }
+}
+
 /// A session in one row: its project's mark, what it is about, and what it
 /// wants. A click anywhere opens it.
 struct SessionRow: View {

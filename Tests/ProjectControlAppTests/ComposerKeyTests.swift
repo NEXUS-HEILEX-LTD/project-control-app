@@ -59,7 +59,8 @@ struct ComposerKeyTests {
             window.setFrame(NSRect(x: 40_000, y: 40_000, width: 760, height: 620), display: false)
             window.orderFrontRegardless()
             self.window = window
-            for _ in 0..<3_000 where view == nil { try await Task.sleep(for: .milliseconds(20)) }
+            // On a busy Mac the line is there for a while before it has a width.
+            for _ in 0..<3_000 where layout.line == 0 { try await Task.sleep(for: .milliseconds(20)) }
             _ = try #require(view)
         }
         func close() { window?.orderOut(nil); window?.contentViewController = nil; window?.close(); window = nil }

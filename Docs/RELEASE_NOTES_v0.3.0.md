@@ -1,7 +1,26 @@
 # Project Control 0.3.0
 
-Not released yet. These are the changes since 0.2.0, the last version before Project Control
-became open source.
+Released on 2026-12-26, build 3. These are the changes since 0.2.0, the last version before
+Project Control became open source.
+
+## Install
+
+Download `ProjectControl-0.3.0-macOS.zip` from the release page, unzip it, and move the app
+to Applications. It runs on macOS 15 and newer, on Apple Silicon and Intel. Codex, Claude
+Code, or both must be installed. A [video](https://nexus-heilex-ltd.github.io/project-control-app/)
+shows the first steps in under two minutes.
+
+The app is not signed with an Apple Developer ID and not notarized, so macOS refuses to open
+it the first time. Choose **Open Anyway** in System Settings → Privacy & Security.
+`SHA256SUMS` holds the checksum of the archive.
+
+After an update the app can say that your records are locked, because macOS does not know the
+new version yet. Choose **Let macOS ask…** there, enter the password of your Mac, and click
+Always Allow.
+
+Still open from the [release checklist](RELEASE_CHECKLIST.md): signing and notarization, runs
+on fresh machines, sessions with real accounts, the accessibility audit, and independent
+reviews.
 
 ## Highlights
 
@@ -84,6 +103,9 @@ became open source.
 
 ## Fixes
 
+- "Show it" only brought the other app forward, with whatever was in front there, often another
+  project. It goes to the session's own tab or window now, or says why it cannot.
+- "Open in Terminal" on a Claude Code session that ran here could do nothing.
 - Undo (Command-Z) right after a prompt was sent could end the app.
 - A key whose menu item depends on what is open, such as Command-J or Command-Period, could
   meet the menu as it was before and do nothing.
@@ -131,6 +153,8 @@ became open source.
 - On a very busy Mac, a tool that was too slow to answer was taken for one that is too old, or
   that nobody is signed in to. Now it says that there was no answer in time, and a command
   that waits for it asks again by itself.
+- Right after a question to the Manager was stopped, the tools could not be turned off for a
+  moment, because it still counted as working.
 - New versions of Codex ask OpenAI's service before they say who is signed in. When that
   failed, the Manager gave up although Codex itself worked.
 

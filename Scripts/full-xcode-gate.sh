@@ -17,14 +17,7 @@ xcrun swift --version
 
 "$project_root/Scripts/verify-static.sh"
 "$project_root/Scripts/test.sh" --parallel
-swift build \
-    --package-path "$project_root" \
-    --configuration release \
-    --product ProjectControl
-swift build \
-    --package-path "$project_root" \
-    --configuration release \
-    --product project-control-mcp
+# Builds the app and the MCP helper, both as they are released.
 "$project_root/Scripts/build-app.sh" release
 "$project_root/Scripts/verify-app-bundle.sh"
 

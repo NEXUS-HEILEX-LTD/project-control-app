@@ -44,7 +44,7 @@ struct WorkView: View {
     var body: some View {
         Page(maximumWidth: isBoard ? 1_500 : 860) { width in
             WorkspaceBanner(workspace: workspace, showsEngineState: false)
-            if let notice = sessions.notice { Notice(text: notice) { Button("Dismiss") { sessions.notice = nil } } }
+            SessionNotice(sessions: sessions)
             if workspace.projects.isEmpty {
                 empty("Add a project first", "Tasks belong to projects. Choose the folders your projects live in on the Home page.")
             } else if workspace.planning.tasks.isEmpty {

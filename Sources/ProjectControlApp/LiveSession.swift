@@ -1102,8 +1102,9 @@ final class LiveSession: Identifiable {
             case let .phase(next):
                 if phase != next { phase = next }
                 if !next.isWorking { heardBefore = [] }
-                // What is on its way to the tool begins the next turn, so this is no rest.
-                if !next.isWorking, !pending.isEmpty, !lacksSignIn { isSending = true }
+                // What is on its way to the tool begins the next turn, so this is no
+                // rest, also when the tool has it and has not read it yet.
+                if isOnItsWay, !lacksSignIn { isSending = true }
             case let .plan(items): plan = items
             case let .background(tasks): if background != tasks { background = tasks }
             case let .identity(native): identify(native)
@@ -1153,7 +1154,7 @@ final class LiveSession: Identifiable {
         // Now it is known what follows, before the lists say how it ended.
         if let end = ended, !phase.isWorking {
             ended = nil
-            if pending.isEmpty { center.finished(self, end) }
+            if pending.isEmpty, !isOnItsWay { center.finished(self, end) }
             if part != nil { center.fleet?.ended(self, end) }
         }
         if before != (activity, waitingFor, title, nativeID, run) { center.changed(self) }

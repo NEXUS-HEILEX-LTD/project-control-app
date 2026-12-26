@@ -35,7 +35,7 @@ extension NativeAgentRuntime {
         try process.launch(executable: configuration.executablePath, arguments: arguments, cwd: nil, environment: configuration.environment)
         attach(process)
         _ = try await rpc("initialize", .object([
-            "clientInfo": .object(["name": .string("project_control"), "title": .string("Project Control"), "version": .string("0.2.0")]),
+            "clientInfo": .object(["name": .string("project_control"), "title": .string("Project Control"), "version": .string(ReadOnlyMCPServer.serverVersion)]),
             "capabilities": .object(["experimentalApi": .bool(false)])
         ]), timeout: handshakeTimeout)
         try process.write(.object(["method": .string("initialized"), "params": .object([:])]))
