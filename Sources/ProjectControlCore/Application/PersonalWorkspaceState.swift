@@ -16,6 +16,13 @@ public struct WorkspacePreferences: Codable, Equatable, Sendable {
         self.engineAccessEnabled = engineAccessEnabled
     }
 
+    /// The tool for new work where nothing else says so: the one the owner
+    /// likes best, or the other where only that was found on this Mac.
+    public var firstProvider: AgentProvider {
+        func wasFound(_ provider: AgentProvider) -> Bool { !(provider == .codex ? codexExecutable : claudeExecutable).isEmpty }
+        return !wasFound(preferredProvider) && wasFound(preferredProvider.other) ? preferredProvider.other : preferredProvider
+    }
+
     private enum CodingKeys: String, CodingKey {
         case codexExecutable, claudeExecutable, preferredProvider, engineAccessEnabled
     }

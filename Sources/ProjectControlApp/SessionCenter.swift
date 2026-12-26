@@ -86,6 +86,7 @@ final class SessionCenter: ObservableObject {
             tasks: workspace.planning.tasks, state: state,
             folders: approvedFolders + (workspace.state.trackedFolders ?? []))
         if next != today { today = next }
+        center.know(lastTools: lastTools(in: next))
         // Before the first list arrives nothing is known to wait, and the
         // whole list would look new.
         guard !catalog.sources.isEmpty else { return }
@@ -95,6 +96,23 @@ final class SessionCenter: ObservableObject {
                 next.projectBySession[session.id].map { workspace.title(for: $0) }
             }
         }
+    }
+
+    /// The tool of the newest session in each project, and in each folder
+    /// outside of them. What a command to all projects chose is no choice for
+    /// the next session, unless there is no other.
+    private func lastTools(in today: PortfolioToday) -> [String: AgentProvider] {
+        let commanded = Set((center.fleet?.missions ?? []).flatMap(\.items).compactMap(\.session))
+        func newest(_ sessions: [AgentSessionRecord]) -> AgentProvider? {
+            sessions.max { ($0.lastActivityAt ?? .distantPast) < ($1.lastActivityAt ?? .distantPast) }?.provider
+        }
+        func last(_ sessions: [AgentSessionRecord]) -> AgentProvider? { newest(sessions.filter { !commanded.contains($0.nativeID) }) ?? newest(sessions) }
+        var tools = Dictionary(grouping: today.unplaced, by: \.folder).compactMapValues(last)
+        for item in today.projects {
+            guard let tool = last(item.sessions) else { continue }
+            for folder in workspace.paths(for: item.id) + item.sessions.map(\.folder) { tools[folder] = tool }
+        }
+        return tools
     }
 
     /// Tells the owner that the Manager's plan waits for them.

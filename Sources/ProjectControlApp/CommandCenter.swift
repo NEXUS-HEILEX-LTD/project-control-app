@@ -126,9 +126,15 @@ final class CommandCenter {
         for session in sessions { session.apply(fullAccess: isAllowed) }
     }
 
-    /// The tool to offer first in a folder.
+    /// The tool of the last session in a folder, wherever that was started.
+    private var lastTools: [String: AgentProvider] = [:]
+    /// The session list says so whenever it has changed.
+    func know(lastTools: [String: AgentProvider]) { if lastTools != self.lastTools { self.lastTools = lastTools } }
+
+    /// The tool to offer first in a folder: the one the owner chose there last,
+    /// or else worked with there last, in a terminal for example.
     func preferredTool(in folder: String?) -> AgentProvider {
-        folder.flatMap { choices.tools[$0] } ?? workspace.state.preferences.preferredProvider
+        folder.flatMap { choices.tools[$0] ?? lastTools[$0] } ?? workspace.state.preferences.firstProvider
     }
 
     // MARK: Sessions

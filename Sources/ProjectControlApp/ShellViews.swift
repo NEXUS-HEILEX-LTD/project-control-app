@@ -15,6 +15,7 @@ struct ShellRunView: View {
     @State private var isHovered = false
     @Environment(\.searched) private var searched
     private var isOpen: Bool { opened ?? false }
+    private var isInCommand: Bool { searched.map { ConversationSearch.holds(run.command, $0) } ?? false }
     private static let folded = 12, shownBytes = 40_000
 
     var body: some View {
@@ -56,10 +57,10 @@ struct ShellRunView: View {
             if run.folder != run.root, !run.folder.isEmpty {
                 Text(ApplicationVisibleText.shown(SessionHandoff.relative(run.folder, to: run.root))).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head).layoutPriority(-1)
             }
-            let isFound = searched.map { ConversationSearch.holds(run.command, $0) } ?? false
+            let isFound = isInCommand
             Text(AttributedString(ApplicationVisibleText.shown(isFound && !isOpen ? ConversationSearch.excerpt(run.command, searched) ?? run.command : run.command)).marking(searched))
                 .font(.system(size: 12.5, weight: .medium, design: .monospaced)).foregroundStyle(run.hasRun ? .primary : .secondary).lineLimit(isOpen || isFound ? nil : 3).textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+                .fixedSize(horizontal: false, vertical: true).modifier(FoundPlace(isHere: isFound))
             Spacer(minLength: 8)
             if run.status != .running {
                 HStack(spacing: 2) {
@@ -108,6 +109,7 @@ struct ShellRunView: View {
                 ScrollView { text((isCut ? "…\n" : "") + all) }.frame(maxHeight: 420).fixedSize(horizontal: false, vertical: true).defaultScrollAnchor(.bottom)
             } else { text(isLong ? lines.suffix(Self.folded).joined(separator: "\n") : all) }
         }
+        .modifier(FoundPlace(isHere: searched != nil && !isInCommand))
         .padding(.leading, 34).padding(.trailing, 12).padding(.top, 6)
     }
 

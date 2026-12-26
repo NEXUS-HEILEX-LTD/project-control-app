@@ -148,11 +148,10 @@ extension EnvironmentValues {
     @Entry var foundPlaces: FoundPlaces?
 }
 
-/// Whether the place the page goes to has been drawn: before that, nothing can
-/// go there.
-@MainActor final class FoundPlaces {
-    fileprivate(set) var count = 0
-    var isDrawn: Bool { count > 0 }
+/// Goes up when a place to go to has been drawn: before that, nothing can go
+/// there, and a Mac that has much to do takes a while.
+@MainActor @Observable final class FoundPlaces {
+    fileprivate(set) var drawn = 0
 }
 
 /// Marks the place the page goes to when something is found.
@@ -163,8 +162,7 @@ struct FoundPlace: ViewModifier {
     func body(content: Content) -> some View {
         content.background {
             if isHere, holdsPlace {
-                Color.clear.id(ConversationSearch.place).accessibilityHidden(true)
-                    .onAppear { places?.count += 1 }.onDisappear { places?.count -= 1 }
+                Color.clear.id(ConversationSearch.place).accessibilityHidden(true).onAppear { places?.drawn += 1 }
             }
         }
     }

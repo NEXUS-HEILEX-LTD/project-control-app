@@ -205,6 +205,17 @@ struct CodexTimelineReader {
             startedAt: end.flatMap { end in item["durationMs"].doubleValue.map { end.addingTimeInterval(-$0 / 1_000) } } ?? date, endedAt: end, sharing: .told)
     }
 
+    private static func look(_ action: RuntimeJSON) -> (kind: TimelineStep.Kind, subject: String)? {
+        func said(_ name: String) -> String? { action[name].stringValue.flatMap { $0.isEmpty ? nil : $0 } }
+        let place = said("path").map { " in " + $0 } ?? ""
+        return switch action["type"].stringValue {
+        case "read": (said("path") ?? said("name")).map { (.read, $0) }
+        case "search": said("query").map { (.search, $0 + place) }
+        case "listFiles": (.search, "files" + place)
+        default: nil
+        }
+    }
+
     static func step(_ item: RuntimeJSON) -> TimelineStep? {
         let status: TimelineStep.Status = switch item["status"].stringValue {
         case "completed": .succeeded
@@ -218,15 +229,11 @@ struct CodexTimelineReader {
             let command = item["command"].stringValue ?? ""
             var step = TimelineStep(kind: .command, tool: "Shell", subject: ShellText.inner(command) ?? command, status: status,
                 exitCode: item["exitCode"].intValue)
-            // Codex says which commands only look at files.
+            // Codex says which commands only look at files. Their line names the
+            // file, and what ran stands below it.
             let actions = item["commandActions"].arrayValue ?? []
-            if actions.count == 1 {
-                switch actions[0]["type"].stringValue {
-                case "read": step.kind = .read; step.note = actions[0]["path"].stringValue ?? actions[0]["name"].stringValue
-                case "search": step.kind = .search; step.note = actions[0]["query"].stringValue
-                case "listFiles": step.kind = .search; step.note = actions[0]["path"].stringValue
-                default: break
-                }
+            if actions.count == 1, let look = look(actions[0]) {
+                step.kind = look.kind; step.note = step.subject; step.subject = look.subject
             }
             step.appendOutput(TerminalText.plain(item["aggregatedOutput"].stringValue ?? ""))
             return step

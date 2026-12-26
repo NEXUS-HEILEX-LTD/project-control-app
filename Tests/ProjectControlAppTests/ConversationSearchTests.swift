@@ -102,8 +102,16 @@ struct ConversationSearchTests {
         /// A Mac that has much to do takes a while to draw it.
         func waitUntilMarked() async -> Bool {
             let deadline = ContinuousClock.now + .seconds(60)
-            while ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(50)); if isMarked { return true } }
-            return isMarked
+            var looks = 0
+            while looks < 40 || ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(50)); if isMarked { return true }; looks += 1 }
+            return false
+        }
+        /// What of the conversation can be seen, to say so where that is wrong.
+        var place: String {
+            func all(_ view: NSView) -> [NSScrollView] { (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(all) }
+            guard let page = window.contentView.flatMap({ all($0).first }) else { return "no page" }
+            let seen = page.documentVisibleRect
+            return "\(Int(seen.minY)) to \(Int(seen.maxY)) of \(Int(page.documentView?.frame.height ?? 0)) is seen"
         }
     }
 
@@ -130,6 +138,7 @@ struct ConversationSearchTests {
             run("s5", .search, String(repeating: "x", count: 70) + "papaya" + String(repeating: "y", count: 70)), run("s6", .command, "make json", String(repeating: "{\"a\":0},", count: 3_000) + "\"lemon\"" + String(repeating: ",{\"a\":0}", count: 3_000)),
             TimelineEntry(id: "t1", content: .thinking(lines("walnut", 60, at: 30).replacingOccurrences(of: "\n", with: "\n\n"))), run("s7", .question, "Which one?\nWith quince?"), run("s8", .command, "ls", note: "Lists every olive"),
             TimelineEntry(id: "n1", content: .notice(TimelineNotice("The memory was summarised", detail: "All about dates"))),
+            TimelineEntry(id: "e0", content: .turnEnd(TimelineTurnEnd(.failed, message: "Out of medlars"))), prompt("p5", String(repeating: "word ", count: 500) + "persimmon " + String(repeating: "word ", count: 250)),
             TimelineEntry(id: "r1", content: .shell(ShellRun(id: "r1", command: "seq 90000", root: place.atlas, folder: place.atlas, output: lines("ginger", 9_000, at: 40), status: .ended))),
             TimelineEntry(id: "r2", content: .shell(ShellRun(id: "r2", command: lines("pepper", 40, at: 33), root: place.atlas, folder: place.atlas, output: "ok", status: .ended)))]
         // The turn's own list of files comes from its edits.
@@ -138,10 +147,10 @@ struct ConversationSearchTests {
         session.show(SessionTimeline(entries))
         let page = Page(session); defer { page.close() }
         #expect(!page.isMarked)
-        for words in ["apple", "link to cherry", "banana", "mango", "plum = 1", "deep/fig", "papaya", "lemon", "walnut", "quince", "olive", "dates", "ginger", "pepper", "raisin"] {
+        for words in ["apple", "link to cherry", "banana", "mango", "plum = 1", "deep/fig", "papaya", "lemon", "walnut", "quince", "olive", "summarised", "dates", "medlar", "persimmon", "ginger", "pepper", "raisin"] {
             let found = await page.look(words)
             #expect(!found.isEmpty, "\(words) is not found")
-            for _ in found { #expect(await page.waitUntilMarked(), "\(words) is found in \(session.search.current ?? "") and not shown"); session.search.move(-1) }
+            for _ in found { #expect(await page.waitUntilMarked(), "\(words) is found in \(session.search.current ?? "") and not shown: \(page.place)"); session.search.move(-1) }
         }
         await place.model.center.shutdown()
     }

@@ -119,12 +119,12 @@ final class WorkspaceModel: ObservableObject {
     }
     private func updateNames() {
         let registry = IdentityRegistry(aliases: identityAliases)
-        names = ProjectNames.shown(projects, folders: Dictionary(grouping: workspaces) { registry.canonicalProjectID($0.projectID) }
-            .mapValues { $0.map(\.currentPath).sorted() })
+        folders = Dictionary(grouping: workspaces) { registry.canonicalProjectID($0.projectID) }.mapValues { Set($0.map(\.currentPath)).sorted() }
+        names = ProjectNames.shown(projects, folders: folders)
     }
-    func paths(for projectID: ProjectID) -> [String] {
-        catalog.paths(for: projectID)
-    }
+    /// The folders of a project, and of those confirmed to be the same one.
+    func paths(for projectID: ProjectID) -> [String] { folders[projectID] ?? folders[canonicalProjectID(projectID)] ?? [] }
+    private var folders: [ProjectID: [String]] = [:]
     func hydrate(planning: PlanningState, state: PersonalWorkspaceState) {
         self.planning = planning
         self.state = state

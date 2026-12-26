@@ -141,7 +141,7 @@ struct Transcript: View {
     private struct Frame: Equatable { var offset: CGFloat, content: CGFloat, visible: CGFloat
         var isAtEnd: Bool { offset + visible >= content - 48 }
     }
-    private struct Hit: Equatable { var row: String?, words: String }
+    private struct Hit: Equatable { var row: String?, words: String, drawn: Int }
 
     var body: some View {
         let rows = session.rows.suffix(limit), asked = Set(session.requests.compactMap(\.stepID)), search = session.search
@@ -181,19 +181,17 @@ struct Transcript: View {
             else if isAtEnd, search.current == nil { position.scrollTo(edge: .bottom) }
         }
         .onChange(of: session.writtenCount) { isAtEnd = true; position.scrollTo(edge: .bottom) }
-        .task(id: Hit(row: search.current, words: search.words)) {
+        .task(id: Hit(row: search.current, words: search.words, drawn: places.drawn)) {
             guard let id = search.current, let index = session.rows.firstIndex(where: { $0.id == id }) else { return }
             isAtEnd = false
             limit = max(limit, session.rows.count - index + 10)
             // Only what is there can be gone to: the row first, and then the
-            // words in it, once it has opened for them. A Mac that has much to
-            // do may take longer to draw them.
-            for wait in [20, 60, 200, 500, 1_000, 2_000, 4_000] {
-                let isDrawn = places.isDrawn
+            // words in it. Once they are drawn this begins again, however long
+            // the row took to be there and to open for them.
+            for wait in [20, 60, 200] {
                 try? await Task.sleep(for: .milliseconds(wait))
                 guard !Task.isCancelled else { return }
                 if wait == 20 { position.scrollTo(id: id, anchor: .center) } else { proxy.scrollTo(ConversationSearch.place, anchor: .center) }
-                if isDrawn, wait >= 200 { return }
             }
         }
         .overlay(alignment: .bottom) {
@@ -283,9 +281,9 @@ private struct PromptBubble: View {
     var body: some View {
         // Of a command to all projects, its title and the owner's own words.
         let lines = prompt.text.split(separator: "\n", omittingEmptySubsequences: false), folded = FleetPlan.wrote(prompt.text) ? 3 : Self.folded
-        let isLong = lines.count > folded || prompt.text.utf8.count > 4_000
-        let shown = isOpen || !isLong ? prompt.text : ConversationSearch.excerpt(prompt.text, searched, around: folded)
-            ?? (searched != nil ? prompt.text : String(lines.prefix(folded).joined(separator: "\n").prefix(2_000)) + " …")
+        let part = isOpen ? nil : ConversationSearch.excerpt(prompt.text, searched, around: folded)
+        let isLong = lines.count > folded || prompt.text.utf8.count > 4_000 || part != nil
+        let shown = part ?? (isOpen || !isLong || searched != nil ? prompt.text : String(lines.prefix(folded).joined(separator: "\n").prefix(2_000)) + " …")
         VStack(alignment: .trailing, spacing: 5) {
             HStack(spacing: 0) {
                 Spacer(minLength: 80)
@@ -295,6 +293,7 @@ private struct PromptBubble: View {
                     }
                     if !prompt.text.isEmpty {
                         Text(AttributedString(ReadableText.shown(shown)).marking(searched)).font(.system(size: 14)).lineSpacing(3).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            .modifier(FoundPlace(isHere: searched != nil))
                     }
                     if isLong { Button(isOpen ? "Show less" : "Show all of it") { isOpen.toggle() }.buttonStyle(.link).font(.callout) }
                 }
@@ -329,6 +328,8 @@ private struct PromptBubble: View {
             Button("Copy") { CopyButton.copy(prompt.text) }
             if prompt.delivery == .sent { Button(Self.again, action: tryAgain) }
         }
+        // Of a long one only the lines around what was found, also where the owner had opened it.
+        .onChange(of: searched) { if searched != nil { isOpen = false } }
         .help(date.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "")
         .accessibilityElement(children: .contain).accessibilityLabel("You")
         .accessibilityAction(named: Self.again) { if prompt.delivery == .sent { tryAgain() } }
@@ -524,7 +525,13 @@ struct StepLine: View, Equatable {
 
     private func detail(_ found: ConversationSearch.Part?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let note = step.note { marked(ReadableText.shown(note)).font(.callout).foregroundStyle(.secondary).textSelection(.enabled).modifier(FoundPlace(isHere: found == .note)) }
+            if let note = step.note {
+                Group {
+                    // Codex looks at files with commands.
+                    if step.tool == "Shell" { OutputBlock(text: note, isCommand: true) }
+                    else { marked(ReadableText.shown(note)).font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
+                }.modifier(FoundPlace(isHere: found == .note))
+            }
             if let subject = StepText.whole(step, folder: folder) ?? ([.command, .other].contains(step.kind) && !step.subject.isEmpty ? step.subject : nil) {
                 OutputBlock(text: subject, isCommand: true).modifier(FoundPlace(isHere: found == .subject))
             }
@@ -573,12 +580,13 @@ private struct NoticeLine: View {
     @Environment(\.searched) private var searched
     var body: some View {
         // What it says at once needs no unfolding.
-        let isOpen = opened ?? (searched.map { !ConversationSearch.holds(notice.text, $0) } ?? false)
+        let isHere = searched.map { ConversationSearch.holds(notice.text, $0) } ?? false, isOpen = opened ?? (searched != nil && !isHere)
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: notice.level == .information ? "info.circle" : "exclamationmark.triangle.fill").font(.system(size: 11)).frame(width: 16)
                     .foregroundStyle(notice.level == .failure ? AnyShapeStyle(Palette.failed) : (notice.level == .warning ? AnyShapeStyle(Palette.needsYou) : AnyShapeStyle(.secondary)))
                 Text(AttributedString(ReadableText.shown(notice.text)).marking(searched)).foregroundStyle(.secondary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    .modifier(FoundPlace(isHere: isHere))
                 if notice.detail != nil { Button(isOpen ? "Less" : "More") { opened = !isOpen }.buttonStyle(.link) }
             }.font(.callout)
             if isOpen, let detail = notice.detail { AnswerText(text: detail, size: 13).foregroundStyle(.secondary).padding(.leading, 24) }
@@ -606,6 +614,7 @@ private struct TurnEndView: View {
                 case .failed: Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Palette.failed).frame(width: 16)
                 }
                 Text(AttributedString(line).marking(searched)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    .modifier(FoundPlace(isHere: searched != nil && found == nil))
             }.font(.callout).foregroundStyle(.secondary)
             if !changes.isEmpty { files(found) }
         }

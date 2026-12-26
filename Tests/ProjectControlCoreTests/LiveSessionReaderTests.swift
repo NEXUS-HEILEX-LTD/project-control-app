@@ -233,6 +233,28 @@ struct LiveSessionReaderTests {
         #expect(entries.allSatisfy { run($0) == nil })
     }
 
+    @Test("A command of Codex that only looks at files is named by what it looks at")
+    func codexLooks() throws {
+        func step(_ actions: String) throws -> TimelineStep {
+            try #require(CodexTimelineReader.step(try json(#"{"type":"commandExecution","command":"/bin/zsh -lc 'look here'","status":"completed","exitCode":0,"commandActions":[\#(actions)]}"#)))
+        }
+        func looks(_ action: String, _ kind: TimelineStep.Kind, _ subject: String) throws -> Bool {
+            let step = try step(action)
+            return step.kind == kind && step.subject == subject && step.note == "look here"
+        }
+        #expect(try looks(#"{"type":"read","command":"cat a.md","name":"a.md","path":"/code/atlas/a.md"}"#, .read, "/code/atlas/a.md"))
+        #expect(try looks(#"{"type":"read","command":"cat a.md","name":"a.md","path":""}"#, .read, "a.md"))
+        #expect(try looks(#"{"type":"search","command":"rg tiles","query":"tiles","path":"/code/atlas/Sources"}"#, .search, "tiles in /code/atlas/Sources"))
+        #expect(try looks(#"{"type":"search","command":"rg tiles","query":"tiles","path":null}"#, .search, "tiles"))
+        #expect(try looks(#"{"type":"listFiles","command":"ls","path":null}"#, .search, "files"))
+        // Whatever else it does keeps the command in its line.
+        for actions in ["", #"{"type":"unknown","command":"make"}"#, #"{"type":"search","command":"rg","query":null,"path":null}"#,
+                        #"{"type":"read","command":"cat a","name":"a","path":"a"},{"type":"unknown","command":"rm a"}"#] {
+            let step = try step(actions)
+            #expect(step.kind == .command && step.subject == "look here" && step.note == nil, "\(actions)")
+        }
+    }
+
     @Test("A command typed in Codex itself is the owner's, and no turn of its own")
     func codexOwnCommands() throws {
         func item(_ turn: String, _ item: String, _ at: Int) -> String { #"{"turnId":"\#(turn)","completedAtMs":\#(at),"item":\#(item)}"# }

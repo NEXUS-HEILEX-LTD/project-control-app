@@ -150,6 +150,8 @@ struct DiffView: View {
     var maximumHeight: CGFloat = 420
     @State private var limit = 400
     @State private var position = ScrollPosition()
+    /// The line that was found.
+    @State private var goal: Int?
     @Environment(\.searched) private var searched
 
     var body: some View {
@@ -165,11 +167,11 @@ struct DiffView: View {
         }
         .scrollPosition($position)
         .task(id: searched) {
-            guard let searched, let line = ConversationSearch.line(in: diff, searched) else { return }
-            // Only what is there can be gone to.
-            if line >= limit { limit = line + 100; try? await Task.sleep(for: .milliseconds(30)) }
-            position.scrollTo(id: line, anchor: .center)
+            goal = searched.flatMap { ConversationSearch.line(in: diff, $0) }
+            if let goal, goal >= limit { limit = goal + 100 }
         }
+        // Only what is there can be gone to.
+        .onChange(of: goal.flatMap { $0 < limit ? $0 : nil }) { _, line in if let line { position.scrollTo(id: line, anchor: .center) } }
         .frame(maxHeight: min(maximumHeight, CGFloat(lines.count) * 18 + 8))
         .font(.system(size: 11.5, design: .monospaced))
         .background(Palette.panel, in: RoundedRectangle(cornerRadius: 8, style: .continuous))

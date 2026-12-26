@@ -18,6 +18,10 @@ struct WorkspaceSafetyTests {
         #expect(!decoded.engineAccessEnabled)
         #expect(decoded.codexExecutable == "/usr/local/bin/codex")
         #expect(decoded.preferredProvider == .claude)
+        // Only Codex was found there, so new work is not offered to Claude Code.
+        #expect(decoded.firstProvider == .codex)
+        #expect(WorkspacePreferences(preferredProvider: .claude).firstProvider == .claude)
+        #expect(WorkspacePreferences(codexExecutable: "/codex", claudeExecutable: "/claude", preferredProvider: .claude).firstProvider == .claude)
 
         var enabled = decoded
         enabled.engineAccessEnabled = true

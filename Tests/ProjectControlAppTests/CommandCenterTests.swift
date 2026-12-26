@@ -36,6 +36,25 @@ struct CommandCenterTests {
         #expect(center.sessions.isEmpty)
     }
 
+    @Test("A project's own tool is the one the owner worked with there last, also in a terminal")
+    func ownTool() async throws {
+        let place = try await work(); defer { place.remove() }
+        let model = place.model, center = model.center, harbor = place.root.appendingPathComponent("harbor").path
+        model.workspace.updateSessions { $0.isEnabled = true }
+        func past(_ provider: AgentProvider, _ folder: String, _ hours: Double) -> AgentSessionRecord {
+            AgentSessionRecord(provider: provider, nativeID: UUID().uuidString, title: "Earlier", folder: folder, activity: .past, lastActivityAt: Date(timeIntervalSinceNow: -hours * 3_600))
+        }
+        let sessions = [past(.codex, place.atlas, 5), past(.claude, place.atlas + "/web", 1), past(.claude, harbor, 9), past(.codex, harbor, 2), past(.claude, "/elsewhere", 3)]
+        model.sessions.show(AgentSessionCatalog(sessions: sessions, sources: [:]))
+        #expect([place.atlas, place.atlas + "/web", harbor, "/elsewhere", "/new"].map(center.preferredTool) == [.claude, .claude, .codex, .claude, .codex])
+        model.newSession(in: place.atlas)
+        #expect(model.openSession?.provider == .claude)
+        // What they chose there in this app comes first.
+        center.update { $0.remember(SessionSettings(), for: .codex, folder: place.atlas) }
+        #expect(center.preferredTool(in: place.atlas) == .codex)
+        await center.shutdown()
+    }
+
     @Test("Nothing starts in a folder before the owner says whether they trust it")
     func trust() async throws {
         let place = try await work(trusted: false); defer { place.remove() }

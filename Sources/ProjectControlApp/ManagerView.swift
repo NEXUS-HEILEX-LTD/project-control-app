@@ -286,7 +286,7 @@ private struct NewPlanSheet: View {
             Button("Start") { start() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
         }
         .frame(width: 520, height: 380)
-        .onAppear { provider = workspace.state.preferences.preferredProvider }
+        .onAppear { provider = workspace.state.preferences.firstProvider }
     }
 
     private func start() {

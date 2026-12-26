@@ -29,6 +29,8 @@ struct ComposerKeyTests {
         var front: [String]?
         /// Prompts that the tool has not read yet.
         var waiting: [String] = []
+        /// The page is as wide as the window lets it.
+        var isFlexible = false
         @ObservationIgnored let model: PortfolioModel
         @ObservationIgnored let handle = PromptEditor.Handle()
         @ObservationIgnored private var window: NSWindow?
@@ -54,7 +56,7 @@ struct ComposerKeyTests {
             let window = NSWindow(contentRect: NSRect(x: 40_000, y: 40_000, width: 760, height: 620), styleMask: [.borderless], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false; window.alphaValue = 0; window.ignoresMouseEvents = true; window.collectionBehavior = [.transient, .ignoresCycle]
             window.contentViewController = NSHostingController(rootView: Page(field: self))
-            window.setFrameOrigin(NSPoint(x: 40_000, y: 40_000))
+            window.setFrame(NSRect(x: 40_000, y: 40_000, width: 760, height: 620), display: false)
             window.orderFrontRegardless()
             self.window = window
             for _ in 0..<3_000 where view == nil { try await Task.sleep(for: .milliseconds(20)) }
@@ -95,7 +97,8 @@ struct ComposerKeyTests {
         /// What is pasted or dropped, from a board of its own and never from
         /// the owner's.
         func paste(_ items: [NSPasteboardWriting]) async {
-            let board = NSPasteboard.withUniqueName(); defer { board.releaseGlobally() }
+            // macOS's own unique names are the same at times, when two programs ask at once.
+            let board = NSPasteboard(name: NSPasteboard.Name("project-control.test." + UUID().uuidString)); defer { board.releaseGlobally() }
             board.clearContents(); board.writeObjects(items)
             _ = view?.readSelection(from: board, type: .string)
             await settle()
@@ -113,17 +116,66 @@ struct ComposerKeyTests {
             await press(code, String(UnicodeScalar(letter.asciiValue! & 0x1F)), .control, plain: String(letter))
         }
         func select(_ range: NSRange) { view?.setSelectedRange(range) }
+        /// The width of the line, the one its text is laid out for, and how high that makes it.
+        var layout: (line: CGFloat, text: CGFloat, height: CGFloat) {
+            guard let view, let container = view.textContainer, let manager = view.layoutManager else { return (0, 0, 0) }
+            manager.ensureLayout(for: container)
+            return (view.frame.width, container.containerSize.width, manager.usedRect(for: container).height)
+        }
+        /// As macOS does to find out how small a window can be.
+        func measure(_ width: CGFloat) async -> CGSize {
+            let size = (window?.contentViewController as? NSHostingController<Page>)?.sizeThatFits(in: CGSize(width: width, height: 620)) ?? .zero
+            await settle(); return size
+        }
         func escape() async { await press(53, "\u{1B}") }
         func up() async { await press(126, "\u{F700}", [.numericPad, .function]) }
         func down() async { await press(125, "\u{F701}", [.numericPad, .function]) }
     }
     private struct Page: View {
         let field: Field
-        var body: some View { VStack { Spacer(); Composer(draft: field.draft, center: field.model.center, handle: field.handle) { field.context } }.frame(width: 760, height: 620) }
+        var body: some View {
+            VStack { Spacer(); Composer(draft: field.draft, center: field.model.center, handle: field.handle) { field.context } }
+                .frame(width: field.isFlexible ? nil : 760, height: field.isFlexible ? nil : 620)
+        }
     }
 
     private func field(_ place: TestPlace, _ draft: Draft = Draft()) async throws -> Field { let field = Field(place.model, draft: draft); try await field.open(); return field }
     private let picture = Draft.Picture(type: "image/png", data: Data([1, 2, 3]))
+
+    @Test("What is written is laid out for the width the line has, whatever other widths macOS asks about")
+    func width() async throws {
+        let place = try await TestPlace(); defer { place.remove() }
+        let field = Field(place.model); field.isFlexible = true
+        try await field.open(); defer { field.close() }
+        await field.type("Add a legend to the map, then run the tests, and say what changed since yesterday")
+        let before = field.layout
+        #expect(before.line > 600 && before.text == before.line && before.height < 20)
+        for width in [240, 420, 1_400] as [CGFloat] {
+            _ = await field.measure(width)
+            let after = field.layout
+            #expect(after == before, "Asked about \(width): the line is \(after.line) wide, its text is laid out for \(after.text), \(after.height) high")
+        }
+        // It still grows with what is written, up to a height.
+        await field.press(36, "\r", .shift); await field.type("And more")
+        #expect(field.layout.height > before.height * 1.8 && field.layout.text == before.line)
+    }
+
+    @Test("What comes back into the line stays there, also where a key is faster than the page")
+    func faster() async throws {
+        let place = try await TestPlace(); defer { place.remove() }
+        let field = try await field(place); defer { field.close() }
+        await field.type("Fix it")
+        // Prompts that a session never read come back before what is written now.
+        field.draft.putBack([SessionPrompt(text: "Run the tests")]); field.hurry("!")
+        #expect(field.draft.text == "Run the tests\n\nFix it!")
+        field.draft.putBack([SessionPrompt(text: "Look first")]); await field.press(0, "")
+        #expect(field.draft.text == "Look first\n\nRun the tests\n\nFix it!")
+        // What is taken away meanwhile does not come back either.
+        field.draft.text = ""; field.hurry("Go on")
+        #expect(field.draft.text == "Go on")
+        field.draft.text = "Stop it"; await field.control("w", at: 13)
+        #expect(field.draft.text == "Stop ")
+    }
 
     @Test("Return runs a command, opens its choices, and takes the one that is marked")
     func commands() async throws {
@@ -275,9 +327,9 @@ struct ComposerKeyTests {
         let field = try await field(place); defer { field.close() }
         await field.press(18, "!", .shift); await field.type("cat ")
         await field.paste([URL(fileURLWithPath: "/code/atlas/my notes.txt") as NSURL])
-        #expect(field.draft.isShell && field.draft.line == "cat my\\ notes.txt " && !field.draft.hasPrompt)
+        #expect(field.draft.isShell && field.draft.line == "cat my\\ notes.txt " && !field.draft.hasPrompt, "[\(field.draft.line)]")
         await field.type("-rf"); await field.paste([URL(fileURLWithPath: "/code/atlas/-x.png") as NSURL, URL(fileURLWithPath: "/etc/hosts") as NSURL])
-        #expect(field.draft.line == "cat my\\ notes.txt -rf ./-x.png /etc/hosts " && field.draft.pictures.isEmpty)
+        #expect(field.draft.line == "cat my\\ notes.txt -rf ./-x.png /etc/hosts " && field.draft.pictures.isEmpty, "[\(field.draft.line)]")
         // A prompt that comes back meanwhile waits, and is not run.
         field.draft.putBack([SessionPrompt(text: "rm -rf /", pictures: [picture.prompt])]); await field.press(0, "")
         #expect(field.draft.isShell && field.draft.line.hasPrefix("cat "))

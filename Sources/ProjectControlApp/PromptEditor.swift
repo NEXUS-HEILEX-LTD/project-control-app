@@ -99,6 +99,7 @@ struct PromptEditor: NSViewRepresentable {
         guard let view = scroll.documentView as? PromptTextView else { return }
         handle.view = view
         view.press = press; view.attach = attach
+        view.follow = { [weak coordinator = context.coordinator, handle] in if let coordinator { handle.show(coordinator.parent.text) } }
         view.setAccessibilityLabel(label)
         let font = isCode ? Self.codeFont : Self.font
         if view.font != font { view.font = font }
@@ -106,12 +107,8 @@ struct PromptEditor: NSViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView scroll: NSScrollView, context: Context) -> CGSize? {
-        guard let view = scroll.documentView as? PromptTextView, let container = view.textContainer, let manager = view.layoutManager,
-              let width = proposal.width, width > 0, width.isFinite else { return nil }
-        if container.containerSize.width != width { container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude) }
-        manager.ensureLayout(for: container)
-        let height = manager.usedRect(for: container).height + view.textContainerInset.height * 2
-        return CGSize(width: width, height: min(maximumHeight, max(minimumHeight, ceil(height))))
+        guard let view = scroll.documentView as? PromptTextView, let width = proposal.width, width > 0, width.isFinite else { return nil }
+        return CGSize(width: width, height: min(maximumHeight, max(minimumHeight, ceil(view.height(in: width)))))
     }
 
     @MainActor
@@ -138,12 +135,43 @@ struct PromptEditor: NSViewRepresentable {
 final class PromptTextView: NSTextView {
     var press: (PromptEditor.Key) -> Bool = { _ in false }
     var attach: (NSPasteboard) -> Bool = { _ in false }
+    /// Shows what was put into the line since the page was last drawn, such as
+    /// a prompt that came back. Otherwise the next key would undo it.
+    var follow: () -> Void = {}
     /// What can be undone here, apart from the window's. It ends where the text
     /// is replaced, as when it was sent: the changes before that no longer fit.
     let changes = UndoManager()
     override var undoManager: UndoManager? { changes }
 
+    /// How high the text is in this width. macOS also asks for widths that the
+    /// line never gets, such as for the smallest window. Those are measured
+    /// beside it, so that its own text stays laid out for the width it has.
+    func height(in width: CGFloat) -> CGFloat {
+        guard let own = textContainer, let manager = layoutManager else { return 0 }
+        let inset = textContainerInset.height * 2
+        if own.containerSize.width == width {
+            manager.ensureLayout(for: own)
+            return manager.usedRect(for: own).height + inset
+        }
+        // More than this is higher than the line ever gets.
+        let part = NSTextStorage(string: String(string.prefix(max(400, Int(width) * 6))), attributes: font.map { [.font: $0] } ?? [:])
+        let beside = NSLayoutManager(), container = NSTextContainer(size: NSSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = own.lineFragmentPadding
+        beside.addTextContainer(container); part.addLayoutManager(beside)
+        beside.ensureLayout(for: container)
+        return beside.usedRect(for: container).height + inset
+    }
+
+    override func insertText(_ text: Any, replacementRange: NSRange) {
+        guard !hasMarkedText() else { return super.insertText(text, replacementRange: replacementRange) }
+        let before = string
+        follow()
+        // The place that was meant is one in the text from before.
+        super.insertText(text, replacementRange: string == before ? replacementRange : selectedRange())
+    }
+
     override func keyDown(with event: NSEvent) {
+        follow()
         // While an input method composes a word, every key belongs to it.
         guard !hasMarkedText() else { return super.keyDown(with: event) }
         let flags = event.modifierFlags.intersection([.shift, .option, .command, .control])

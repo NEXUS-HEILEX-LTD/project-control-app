@@ -87,11 +87,19 @@ became open source.
 - Undo (Command-Z) right after a prompt was sent could end the app.
 - A key whose menu item depends on what is open, such as Command-J or Command-Period, could
   meet the menu as it was before and do nothing.
+- The end of a longer prompt could be out of sight in its line, which was broken as in a
+  narrower window.
+- Prompts that came back into the line, for example because their session had ended, were lost
+  when a key was pressed at that moment.
 - Prompts written one after another while the tool was still starting could stand in the wrong
   order until it had taken them.
 - The conversation shows a prompt where the tool read it. One that was sent for after the
   turn, or a command of Claude Code that had to wait, such as `/context`, could stand above
   work that was done before it, or below its own answer.
+- New sessions were offered to Codex first, also in a project where all work had been done with
+  Claude Code in a terminal, and on a Mac without Codex. Now it is the tool used there last.
+- Codex: steps that only looked at files were named by their command. They name the file now,
+  as those of Claude Code do, and a click shows the command.
 - Codex: prompts could overtake each other, for example one that came just as a turn ended.
   They now go to Codex one after another, in the order they were written.
 - Codex: `/compact` and `/review` reached the model as plain words when they were typed
