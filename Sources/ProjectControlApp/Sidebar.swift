@@ -18,6 +18,14 @@ struct Sidebar: View {
     @AppStorage(ProjectList.orderKey) private var order = ProjectList.Order.activity
     @AppStorage(ProjectList.showsAllKey) private var showsAll = false
 
+    /// Which one in a row the click is that goes on. Only an event of the mouse
+    /// may be asked for that. Tests send their clicks without the app, and count
+    /// them themselves.
+    static var clickCount = {
+        guard let event = NSApp?.currentEvent, [.leftMouseDown, .leftMouseUp].contains(event.type) else { return 1 }
+        return event.clickCount
+    }
+
     init(model: PortfolioModel) {
         self.model = model; sessions = model.sessions; workspace = model.workspace; center = model.center
     }
@@ -195,7 +203,7 @@ private struct ProjectRow: View {
         // the next one. The second click of two belongs to the first.
         .background {
             if let again {
-                Button { if NSApp?.currentEvent?.clickCount ?? 1 < 2 { again() } } label: { Color.clear.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityHidden(true)
+                Button { if Sidebar.clickCount() < 2 { again() } } label: { Color.clear.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityHidden(true)
             }
         }
         .contentShape(Rectangle())

@@ -10,7 +10,8 @@ struct BlockingWorkTests {
         let pool = BlockingWork(most: 3), now = Mutex((running: 0, most: 0))
         let results = try await withThrowingTaskGroup(of: Int.self) { group in
             for number in 0..<40 {
-                group.addTask {
+                // Without "@Sendable", Xcode 26 takes no Mutex along.
+                group.addTask { @Sendable in
                     try await pool.run {
                         now.withLock { $0.running += 1; $0.most = max($0.most, $0.running) }
                         Thread.sleep(forTimeInterval: 0.002)

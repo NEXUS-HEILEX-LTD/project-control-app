@@ -48,7 +48,9 @@ struct SidebarTests {
             try? await Task.sleep(for: .milliseconds(150))
             guard let table, row < table.numberOfRows else { Issue.record("There is no such row"); return }
             let frame = table.rect(ofRow: row), place = table.convert(NSPoint(x: frame.minX + 90, y: frame.minY + down), to: nil)
+            let counted = Sidebar.clickCount; defer { Sidebar.clickCount = counted }
             for count in 1...times {
+                Sidebar.clickCount = { count }
                 func event(_ type: NSEvent.EventType) -> NSEvent? {
                     NSEvent.mouseEvent(with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
                         eventNumber: 0, clickCount: count, pressure: type == .leftMouseDown ? 1 : 0)

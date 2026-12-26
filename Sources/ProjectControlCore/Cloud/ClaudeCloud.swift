@@ -64,8 +64,8 @@ public actor ClaudeCloudStart {
         do {
             try run.launch(executable: configuration.executablePath, arguments: Self.arguments(prompt), folder: folder, environment: Self.environment(configuration.environment, maySendRepository: maySendRepository))
         } catch { return .refused(error.localizedDescription) }
-        let watch = Task { await watch() }
-        defer { watch.cancel(); ending?.cancel() }
+        let watching = Task { await watch() }
+        defer { watching.cancel(); ending?.cancel() }
         var last = "", code: Int32?
         for await event in run.events {
             switch event {
