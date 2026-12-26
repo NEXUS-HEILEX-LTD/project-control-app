@@ -56,7 +56,8 @@ find_instance() { pgrep -n -f -- "--ui-smoke-output $1" || true; }
 receipt="$audit/receipt.txt"
 open "$open_flags" "$application" --args --ui-smoke-output "$receipt" --ui-smoke-database "$audit/project-control.sqlite" \
     --ui-smoke-keychain-service "$service" --ui-audit-fixtures-directory "$audit/fixtures" --workspace-flow
-for attempt in $(seq 1 450); do
+# This ends as soon as the app is done. A machine with few cores needs a while.
+for attempt in $(seq 1 1500); do
     pid=$(find_instance "$receipt")
     if [ -f "$receipt" ]; then break; fi
     sleep 0.1
@@ -73,7 +74,7 @@ sleep 1
 pid=""
 relaunch="$audit/relaunch.txt"
 open "$open_flags" "$application" --args --ui-smoke-output "$relaunch" --ui-smoke-database "$audit/project-control.sqlite" --ui-smoke-keychain-service "$service"
-for attempt in $(seq 1 150); do
+for attempt in $(seq 1 600); do
     pid=$(find_instance "$relaunch")
     if [ -f "$relaunch" ]; then break; fi
     sleep 0.1

@@ -43,8 +43,9 @@ launch_and_verify() {
         --ui-smoke-database "$database" \
         --ui-smoke-keychain-service "$keychain_service"
 
+    # This ends as soon as the app is there. A machine with few cores needs a while.
     attempt=0
-    while [ "$attempt" -lt 150 ]; do
+    while [ "$attempt" -lt 600 ]; do
         # Only the app this script starts, never another copy that happens to run.
         application_pid=$(pgrep -n -f -- "--ui-smoke-output $receipt" || true)
         if [ -n "$application_pid" ] && [ -f "$receipt" ]; then

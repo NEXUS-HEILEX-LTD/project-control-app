@@ -125,15 +125,16 @@ struct OwnerShellTests {
     func flood() async throws {
         let place = try Place(); defer { place.remove() }
         let command = place.command("echo first; yes a line that is written again and again; echo never")
-        var count = 0, last = ShellCommand.Report()
+        var last = ShellCommand.Report()
         command.start()
         for await report in command.reports {
-            count += 1; last = report
+            last = report
             #expect(report.output.utf8.count < 1_200_000)
-            if count == 3 { command.stop() }
+            // In the middle of it, however slowly it begins.
+            if report.output.utf8.count > 100_000 { command.stop() }
         }
         #expect(last.end == ShellCommand.End(exitCode: 128 + 2, wasStopped: true), "Control-C is enough, and nothing stronger had to follow")
-        #expect(last.output.hasPrefix("first\na line") && !last.output.contains("never"))
+        #expect(last.output.hasPrefix("first\na line") && !last.output.contains("never"), "It begins with \(last.output.prefix(60).debugDescription)")
     }
 
     @Test("Stopping ends what the command started as well, also in the background", arguments: ["/bin/zsh", "/bin/bash", "/bin/sh", "/bin/ksh", "/bin/dash"])

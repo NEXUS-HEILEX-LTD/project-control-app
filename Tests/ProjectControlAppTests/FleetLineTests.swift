@@ -189,8 +189,10 @@ struct FleetLineTests {
         guard let view = window.contentView, let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return 0 }
         view.cacheDisplay(in: view.bounds, to: picture)
         guard let data = picture.bitmapData, picture.samplesPerPixel >= 3 else { return 0 }
-        return stride(from: 0, to: picture.pixelsHigh, by: 2).reduce(0) { count, y in
-            count + stride(from: 0, to: picture.pixelsWide, by: 2).count { data[y * picture.bytesPerRow + $0 * picture.samplesPerPixel] < 110 }
+        // One for each point, whatever the screen makes of a point.
+        let step = max(1, picture.pixelsHigh / 900)
+        return stride(from: 0, to: picture.pixelsHigh, by: step).reduce(0) { count, y in
+            count + stride(from: 0, to: picture.pixelsWide, by: step).count { data[y * picture.bytesPerRow + $0 * picture.samplesPerPixel] < 110 }
         }
     }
 
