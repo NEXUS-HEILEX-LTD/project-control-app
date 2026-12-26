@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How to use Project Control</title>
+<meta name="description" content="A video of under two minutes, and the same steps to read: work in Codex and Claude Code from one macOS app.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="icon.png">
+<style>
+:root { --canvas: #f2f3f5; --panel: #fff; --text: #1d1d1f; --quiet: #5f6368; --line: #e1e3e7; --accent: #0066cc; --key: #f2f3f5; }
+@media (prefers-color-scheme: dark) { :root { --canvas: #1c1d20; --panel: #26282c; --text: #f2f2f4; --quiet: #a9adb5; --line: #3a3d43; --accent: #5aa9ff; --key: #33363c; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--canvas); color: var(--text); font: 17px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+main { max-width: 1040px; margin: 0 auto; padding: 40px 24px 64px; }
+header { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; margin-bottom: 26px; }
+header img { width: 60px; height: 60px; }
+header div { flex: 1 1 320px; }
+h1 { font-size: 30px; line-height: 1.2; margin: 0; letter-spacing: -.01em; }
+header p { margin: 4px 0 0; color: var(--quiet); }
+h2 { font-size: 21px; margin: 0 0 8px; }
+a { color: var(--accent); }
+.button { display: inline-block; background: #0066cc; color: #fff; text-decoration: none; font-weight: 600; padding: 10px 18px; border-radius: 9px; }
+.button:hover { background: #0058b0; }
+video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #1c2538; border-radius: 14px; box-shadow: 0 10px 34px rgb(0 0 0 / .16); }
+nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 38px; }
+nav button { font: inherit; font-size: 15px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 7px 13px; cursor: pointer; }
+nav button:hover { border-color: var(--accent); }
+nav span { color: var(--quiet); font-variant-numeric: tabular-nums; margin-right: 6px; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 22px 26px; margin-top: 16px; }
+section p { margin: 0 0 10px; max-width: 74ch; }
+section p:last-child, ul:last-child { margin-bottom: 0; }
+ul { margin: 0 0 10px; padding-left: 22px; max-width: 74ch; }
+li { margin: 5px 0; }
+kbd, code { font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--key); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; }
+footer { color: var(--quiet); font-size: 14px; margin-top: 30px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <img src="icon.png" alt="" width="60" height="60">
+  <div>
+    <h1>How to use Project Control</h1>
+    <p>Work in Codex and Claude Code from one macOS app.</p>
+  </div>
+  <a class="button" href="https://github.com/NEXUS-HEILEX-LTD/project-control-app/releases/latest">Download</a>
+</header>
+
+<video id="video" controls playsinline preload="metadata" poster="poster.jpg" width="1920" height="1080" aria-describedby="about">
+  <source src="how-to-use-project-control.mp4" type="video/mp4">
+  Your browser cannot play this video. <a href="how-to-use-project-control.mp4">Download it</a>, or read the steps below.
+</video>
+<nav aria-label="Parts of the video">
+  <button type="button" data-at="0"><span>0:00</span>What it is</button>
+  <button type="button" data-at="8.4"><span>0:08</span>Set it up</button>
+  <button type="button" data-at="32.2"><span>0:32</span>One project</button>
+  <button type="button" data-at="63"><span>1:03</span>All projects</button>
+  <button type="button" data-at="90.6"><span>1:30</span>Keys</button>
+</nav>
+
+<section>
+  <h2>1. Set it up</h2>
+  <ul>
+    <li>You need macOS 15 or newer, and Codex, Claude Code, or both. <a href="https://github.com/NEXUS-HEILEX-LTD/project-control-app/releases/latest">Download the app</a>, unzip it, and move it to Applications.</li>
+    <li>It is not signed with an Apple Developer ID, so macOS refuses to open it the first time. Choose <strong>Open Anyway</strong> in System Settings, under Privacy &amp; Security. Or <a href="https://github.com/NEXUS-HEILEX-LTD/project-control-app#install">build it yourself</a>.</li>
+    <li>Press <strong>Connect</strong>. The app runs the tools you already have, with your own sign-in.</li>
+    <li>Add the folders your projects are in. Every Git repository in them becomes a project.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>2. Work in one project</h2>
+  <ul>
+    <li>Click a project on the left, write what should be done, and press <kbd>Return</kbd>.</li>
+    <li>Beside the line you choose the tool, how freely it works, and the model.</li>
+    <li>The first time, the app asks whether you trust the folder. Its own settings and hooks count only if you do.</li>
+    <li>Watch each step. Before the tool runs a command, it asks you: <kbd>⌘ Y</kbd> allows it.</li>
+    <li>At the end you see the answer and every file that was changed.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>3. Say it once, for all projects</h2>
+  <ul>
+    <li>On Home, write for example “Finish all projects that have not reached their first release”.</li>
+    <li>The Manager finds out which projects you mean, and says why it leaves the others out. Nothing starts before you say so.</li>
+    <li>Then all of them work at the same time, as many as your Mac has room for.</li>
+    <li>If one of them needs you, answer it right there. The others go on meanwhile.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>4. The keys that help most</h2>
+  <ul>
+    <li><kbd>/</kbd> shows every command, <kbd>@</kbd> names a file, <kbd>!</kbd> runs a command in your own shell, and <kbd>#</kbd> sends the prompt to another project.</li>
+    <li><kbd>⌘ K</kbd> goes to any project, session, or page. <kbd>⌘ J</kbd> goes to the next session that needs you.</li>
+    <li><kbd>?</kbd> in the empty line shows all of them.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>More to read</h2>
+  <ul>
+    <li><a href="https://github.com/NEXUS-HEILEX-LTD/project-control-app/blob/main/Docs/PERSONAL_WORKSPACE.md">The whole guide</a></li>
+    <li><a href="https://github.com/NEXUS-HEILEX-LTD/project-control-app/blob/main/Docs/CLOUD_SESSIONS.md">Sessions in the cloud</a></li>
+    <li><a href="https://github.com/NEXUS-HEILEX-LTD/project-control-app/blob/main/Docs/PRIVACY.md">What stays on your Mac, and what leaves it</a></li>
+    <li><a href="https://github.com/NEXUS-HEILEX-LTD/project-control-app">The source code</a></li>
+  </ul>
+</section>
+
+<footer>
+  <p id="about">The video has captions and no voice. Its projects are made up, and stand-ins play the tools, so nobody’s work is shown. Waiting times are cut.</p>
+  <p>Project Control is open source under the MIT License. It is an independent project, neither made nor endorsed by OpenAI or Anthropic. This page has no trackers and loads nothing from other places.</p>
+</footer>
+</main>
+<script>
+const video = document.getElementById("video");
+for (const button of document.querySelectorAll("nav button")) button.addEventListener("click", () => {
+  video.currentTime = Number(button.dataset.at);
+  video.play();
+  video.scrollIntoView({ behavior: "smooth", block: "nearest" });
+});
+</script>
+</body>
+</html>
