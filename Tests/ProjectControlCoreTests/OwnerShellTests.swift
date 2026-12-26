@@ -124,7 +124,7 @@ struct OwnerShellTests {
     @Test("A command that prints without end can be stopped at once, and keeps nobody waiting")
     func flood() async throws {
         let place = try Place(); defer { place.remove() }
-        let command = place.command("echo first; yes a line that is written again and again; echo never")
+        let command = place.command("echo first; yes 'a line that is written again and again'; echo never")
         var last = ShellCommand.Report()
         command.start()
         for await report in command.reports {
