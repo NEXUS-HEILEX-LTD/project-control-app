@@ -19,11 +19,12 @@ public enum CloudBrief {
 
     public static func mark() -> String { String((0..<6).map { _ in "abcdefghjkmnpqrstuvwxyz23456789".randomElement() ?? "x" }) }
 
-    /// The whole first prompt. It begins with the owner's words.
-    public static func prompt(_ text: String, branch: String, from start: String? = nil) -> String {
+    /// The whole first prompt. It begins with the owner's words. `context`: what
+    /// they want every session of the project to know.
+    public static func prompt(_ text: String, branch: String, from start: String? = nil, context: String? = nil) -> String {
         """
         \(opening(text))
-
+        \(context.map { "\n" + $0 + "\n" } ?? "")
         How this session works together with my Mac:
         - Do all of it on the branch `\(branch)`.\(start.map { " Make that branch from `\($0)`, unless it is there already." } ?? " Make it from where you begin, unless it is there already.") Leave every other branch as it is.
         - I follow you through GitHub only. Commit and push that branch after every step that is worth seeing, and always before you stop or ask me something. If there is nothing to change, use an empty commit (`git commit --allow-empty`).

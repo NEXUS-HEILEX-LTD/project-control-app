@@ -30,6 +30,8 @@ final class ModelStandIn: Sendable {
         var tool: String?, verb: String?, value: String?, results: [String]?, pictures: Int?, known: [[String]]?, model: String?, path: String?
         /// The fields of the form that the answer has to have.
         var form: [String]?
+        /// The tools it may use, and the hidden words that it got to see.
+        var offers: [String]?, marks: [String]?
     }
     var requests: [Request] {
         ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { try? JSONDecoder().decode(Request.self, from: Data($0.utf8)) }

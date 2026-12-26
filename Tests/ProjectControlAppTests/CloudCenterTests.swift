@@ -155,7 +155,7 @@ struct CloudCenterTests {
         session.draft.text = "Fix it"
         let desk = center.desk(for: project.id)
         desk.recall(); desk.draft.text = "Begun before"
-        cloud.move(session)
+        PlaceChip(model: model, session: session).choose(.cloud)
         #expect(model.openSession == nil && model.place == .project(project.id))
         #expect(await rig.place.waitUntil { center.sessions.isEmpty })
         #expect(desk.draft.text == "Begun before\n\nFix it" && desk.shownTools == [.codex] && cloud.isChosen(for: desk))
@@ -171,7 +171,7 @@ struct CloudCenterTests {
         // One that was told something stays where it is.
         let told = center.new(.claude, in: rig.atlas)
         told.send(text: "say hello")
-        cloud.move(told)
+        PlaceChip(model: model, session: told).choose(.cloud)
         #expect(center.sessions.contains { $0 === told })
         await rig.close()
     }

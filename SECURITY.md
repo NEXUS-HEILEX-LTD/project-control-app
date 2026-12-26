@@ -10,12 +10,13 @@ user, stores portfolio state in SQLite with authenticated encryption for
 sensitive value fields, and publishes a bounded snapshot for the bundled MCP
 helper. Ordinary SQLite structural metadata is not whole-file encrypted. The
 app adds, each opt-in, a list of the owner's Codex and Claude Code sessions, work in
-those sessions through the two installed tools, sessions in the clouds of the two makers, AI
+those sessions through the two installed tools, sessions in the clouds of the two makers,
+branches of their own for sessions and pull requests on GitHub, prompts at set times, AI
 planning without tools, and, in a build with the token companion, loopback
 token monitoring. The tools may change the folder a session works in, and more where the
-owner allows it. The app itself does not edit provider stores. In Git it changes nothing but
-the branches of sessions in the cloud: it fetches them, and on a click creates one, opens it,
-or moves it forward. See the [workspace guide](Docs/PERSONAL_WORKSPACE.md) and
+owner allows it. The app itself does not edit provider stores. In Git it changes the branches
+of sessions, and by the owner's click the branch they go into. See the
+[workspace guide](Docs/PERSONAL_WORKSPACE.md) and
 [Sessions in the cloud](Docs/CLOUD_SESSIONS.md);
 the baseline threat model needs release review of these additions.
 
@@ -56,6 +57,10 @@ Treat these inputs as untrusted even when the user selected them:
   planned task, and what one tool hands to the other;
 - what a session in the cloud leaves on GitHub, where everyone who may push can write:
   branches, commit messages, and file names; and what a tool prints when it starts one;
+- what stands about a pull request on GitHub, where in a public repository everybody can write:
+  remarks and reviews; and what failed checks printed;
+- what a session says for the app: things to remember, proposals, and questions to another
+  project;
 - backups, portable recovery kits, support artifacts, and release archives
   before their respective integrity, bounds, and signature validation.
 
@@ -111,7 +116,9 @@ must never be added to this repository or its artifacts.
   sessions that work here, and starts with the session list, work in sessions, full
   access, and token monitoring off. Nothing goes to a cloud before the owner is asked
   again, and a command to all projects shows its plan first. Only folders trusted at that
-  moment stay trusted. A
+  moment stay trusted, and only further folders shared at that moment stay shared. Scheduled
+  prompts are off, no pull request repairs itself, and what projects may do without a question
+  is asked about again. A
   restored database may hold only the schema objects Project Control's migrations create.
 - Dirty-tree evidence binds to file content, not only to the list of changed
   paths; the fingerprint reads changed files inside the repository without
@@ -147,6 +154,20 @@ must never be added to this repository or its artifacts.
   session it was written in. Nothing sends it again by itself, also after a failure. One
   that waits because nobody is signed in goes out when the owner has signed in; the
   window and the card say so, and it can be taken back.
+- Without a click only this goes to a session, and the owner can switch off each: the next round
+  of a command they started, a prompt they scheduled, "Go on" when a plan opens again, what
+  failed in a pull request they told to repair itself, and a question between projects they
+  always allow, with the answer. Rounds, repairs, and questions have a limit. What goes out is
+  written down before, so that a crash sends nothing twice. None of it happens in a project that
+  is paused, and none of it gives a session full access.
+- What a session writes for the app starts nothing. A thing to remember reaches later sessions,
+  and a question another project, only after the owner allowed it, for this one or for all of
+  that kind. A proposal begins only by a click. The words are shown as they will be sent, with
+  hidden characters written out, and the session that gets them is told that they come from
+  another session.
+- What somebody wrote about a pull request goes to its session by itself only if GitHub says that
+  they work on the repository. The words of all others need the owner's click for each. All of
+  it, and what checks printed, stands between marks that its writer cannot have known.
 - Signing in is left to the installed tool and to the owner's own browser. No password
   and no token passes through the app. A page opens only after the owner's click. Claude
   Code opens its own; what the app opens is `https` on a fixed list of the two makers'
@@ -184,11 +205,20 @@ must never be added to this repository or its artifacts.
 - An ID of a session in the cloud must have the tool's own form before it becomes an argument
   or part of an address, and what is opened is `https` on the pages of the two makers and on
   GitHub.
-- The app makes no commit, pushes nothing, and deletes nothing in Git. For a session in the
-  cloud it runs the owner's Git with their settings, only in a folder they trust, without
-  hooks and without a question for a password. It fetches the branches of those sessions. On
-  a click it creates or opens such a branch, or moves it forward, and only where no
-  uncommitted work and no commit of the owner's could get lost.
+- To change something in Git, and for GitHub, the app runs the owner's Git with their settings,
+  only in a folder they trust, without hooks and without a question for a password. It commits
+  only in the folders that it made for sessions. The branch that is open in the project only
+  moves forward, by a click, to a commit that is complete; uncommitted work and a merge in
+  progress stop that before anything is changed.
+- To GitHub goes only a branch that was made for a session, never one that others work with, never
+  with force, and only after the owner opened a pull request for it. Later commits go by a click,
+  or by themselves where the owner told that pull request to repair itself. Merging is always a
+  click, for the commit that they saw.
+- Only a branch that was made for a session is ever deleted, with its folder: by the owner's
+  click, after they were asked where work gets lost; or by itself, a week after the last use, when
+  nothing in it is missing in the project.
+- GitHub's program `gh` runs with the owner's sign-in, which the app neither reads nor stores. The
+  address of a pull request is made from its repository and number, not taken from output.
 - Planning runs without tools, servers, hooks, or project settings, and every request of
   its conversations is refused. Proposals never start work.
 - Token monitoring, where a build has it, is opt-in, loopback-only, content-free, versioned

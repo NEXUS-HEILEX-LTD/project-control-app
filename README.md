@@ -3,8 +3,9 @@
 Project Control is a macOS app to work with Codex and Claude Code in one place. You
 write your prompts there, for any project and to either tool, watch the work, answer
 its questions, and go on with any earlier session. One sentence can also go to all your
-projects at once. It runs the tools you installed, with your own sign-in and your own
-settings, and keeps your projects and tasks beside them.
+projects at once, and any number of sessions can work on one project, each on a branch of its
+own. It runs the tools you installed, with your own sign-in and your own settings, and keeps
+your projects and tasks beside them.
 
 Project Control is open source under the [MIT License](LICENSE). It is an independent project,
 neither made nor endorsed by OpenAI or Anthropic. Codex, Claude, and Claude Code are names of
@@ -15,15 +16,29 @@ their products.
 [![The video: one app for all your Claude Code and Codex projects](Docs/Images/how-to-video.jpg)](https://nexus-heilex-ltd.github.io/project-control-app/)
 
 The [video](https://nexus-heilex-ltd.github.io/project-control-app/) shows in under two
-minutes how to use it, and the page has the same steps to read.
+minutes how to use it, and the page has the same steps to read. It was made with 0.3.0; what
+came after that is in the [release notes](Docs/RELEASE_NOTES_v0.4.0.md).
 
 ## What you see
 
-- **One command for all projects.** Write on Home what you want, such as "Finish all projects
-  that have not reached their first release". The Manager finds out which projects you mean
-  and says why it leaves the others out. You start it with one key, and each of those
-  projects gets a session that works until it is done or needs you: as many at the same time
-  as your Mac has room for. One panel shows how far each of them is.
+- **A Manager for all projects.** Write to it as you would to a session: "Which of my projects
+  have to do with maps?", "What needs me today?" It looks into the folders of your projects. You
+  see what it opens, and its answer as it is written. It only reads, and changes nothing.
+- **One command for all projects.** Tell the Manager what you want to have done, such as "Finish
+  all projects that have not reached their first release". It shows you which projects it means,
+  and why it leaves the others out. You start that with one key, and each of those projects gets
+  a session that works until it is done or needs you: as many at the same time as your Mac has
+  room for. One panel shows how far each of them is.
+- **Several sessions on one project.** Give each a branch and a folder of its own, and none gets
+  in the way of another. You see what it did, and take that into your project with one click, or
+  send it to GitHub as a pull request. The app follows that until it is merged: it shows checks
+  and reviews, and the session can repair what fails, also by itself.
+- **A project is set up once.** Write down what every session there should keep to, and what it
+  should know. Sessions propose what is worth remembering and what could be done next, and ask
+  another project of yours when they need something from it. You decide with one click.
+- **At set times, if you want.** A prompt can run every morning, every Monday, or once tonight,
+  while the app is open and your Mac is awake. A session that stops because your plan is used
+  up goes on by itself when it opens again.
 - **In the cloud, if you want.** Where the line says "This Mac" you can choose the cloud of
   Claude Code or Codex instead, for one prompt or for a command to all projects. That work
   goes on while your Mac sleeps, and as much of it at the same time as your plan allows. You
@@ -46,9 +61,9 @@ minutes how to use it, and the page has the same steps to read.
   again in a copy, and continue in the other tool with what was said so far.
 - **Any earlier session** of either tool opens the same way, also those you began in
   a terminal or in the Codex app.
-- **A project** is one place with tabs: its sessions side by side, its Git state, and its
-  open tasks. A task starts in either tool with one click or with `/next`, and its session
-  asks whether it is done.
+- **A project** is one place with tabs: its sessions side by side, sorted by what comes next,
+  from "Ready for review" to "Resolved"; its Git state; its open tasks; and its setup. A task
+  starts in either tool with one click or with `/next`, and its session asks whether it is done.
 - Command-K finds any project, session, or page. The **menu bar** shows how many sessions
   wait for you and opens them.
 
@@ -61,8 +76,14 @@ The [workspace guide](Docs/PERSONAL_WORKSPACE.md) explains the rest.
 
 - live sessions with both tools through their documented interfaces: Claude Code's
   streaming JSON and Codex's app-server;
+- a Manager for all projects and one for each: a conversation that looks into their folders,
+  answers, and hands out the work, to one session or in pieces to several;
 - commands to all projects: a plan you can read and change first, then a session in each
   project it covers, which goes on in rounds that you can count, pause, and end;
+- branches and folders of their own for sessions, made with your own Git, and pull requests
+  through GitHub's program `gh`, where you have it;
+- instructions, a memory, further folders, and scheduled prompts for each project, questions
+  between projects, and the tokens that each session used here;
 - sessions in the clouds of both tools, through the tools' own commands, followed and
   brought home through GitHub;
 - one list of all Codex and Claude Code sessions, matched to projects by folder, Git
@@ -93,8 +114,8 @@ Code. Both are off by default, and "Connect" on Home turns on both:
 
 - **Show my Codex and Claude Code sessions** asks the installed tools for their
   session lists. It sends no prompt and starts no work.
-- **Work in them here** runs the two tools when you send something, and the Manager
-  when you ask it or give a command to all projects.
+- **Work in them here** runs the two tools when you send or have scheduled something, and the
+  Manager when you ask it or give it a command.
 
 While both are off, Project Control does not look for, check, or start either tool.
 
@@ -103,8 +124,8 @@ invariants, and staged acceptance gates are in [DESIGN.md](DESIGN.md).
 
 Read the [personal workspace guide](Docs/PERSONAL_WORKSPACE.md) for onboarding,
 engine requirements, session limits, monitoring behavior, and acceptance checks.
-Work begins with a prompt or a command of yours, and never because a planning proposal was
-applied. A session started for a task moves it to Review when its turn is finished; you
+Work begins with a prompt or a command of yours, at once or at the time you set, and never
+because a planning proposal was applied. A session started for a task moves it to Review when its turn is finished; you
 decide when it is Done. Public MCP remains read-only.
 
 ## Install
@@ -124,7 +145,7 @@ open .build/ProjectControl.app
 ```
 
 To keep it, move `.build/ProjectControl.app` to Applications. An app you built yourself opens
-at once. The [release notes](Docs/RELEASE_NOTES_v0.3.0.md) say what is new and what is still
+at once. The [release notes](Docs/RELEASE_NOTES_v0.4.0.md) say what is new and what is still
 open.
 
 ## Local development
@@ -213,9 +234,9 @@ submit real provider prompts, reach a real cloud, or scan personal provider hist
 
 Real signed-in sessions with both tools and going on with earlier ones on the owner's Mac
 remain required for the acceptance gate; two opt-in
-tests do the first two (see the workspace guide). Sessions in the real clouds have not been
-tried yet; [the list](Docs/CLOUD_SESSIONS.md#not-proven-yet) says what such a check has to
-show. Both tools must be installed. You
+tests do the first two (see the workspace guide). Sessions in the real clouds and real pull
+requests have not been tried yet; [the list](Docs/CLOUD_SESSIONS.md#not-proven-yet) says what a
+check of the clouds has to show. Both tools must be installed. You
 sign in to them from the app or with their own commands, always through the tool
 itself and in your browser; the app does not silently substitute API billing.
 

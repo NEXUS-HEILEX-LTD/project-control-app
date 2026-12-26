@@ -84,6 +84,7 @@ struct CloudPage: View {
             if let problem = cloud.problems[session.folder] { Notice(text: "GitHub could not be read, so this may be old. \(problem)") { Button("Try again") { look() } } }
             if let home { homecoming(home) }
             CloudPartStrip(session: session, model: model)
+            pull
             switch session.state {
             case .starting: starting
             case .unclear: unclear
@@ -138,6 +139,19 @@ struct CloudPage: View {
         .accessibilityElement(children: .contain).accessibilityIdentifier("project-control.cloud.failed")
     }
 
+    /// Its pull request, or how far it is with making one.
+    @ViewBuilder private var pull: some View {
+        let sight = model.pulls.sight(owner)
+        if let request = session.request {
+            PullRow(owner: owner, request: request, pulls: model.pulls, isBusy: model.pulls.isAtWork(owner)).padding(14).panel(radius: 16)
+        } else {
+            if let problem = sight.problem { Notice(text: problem) { Button("Dismiss") { model.pulls.sight(owner) { $0.problem = nil } } }.accessibilityIdentifier("project-control.pull.problem") }
+            if let done = sight.done { Notice(text: done, kind: .done) { Button("OK") { model.pulls.sight(owner) { $0.done = nil } } } }
+            if let doing = sight.doing { HStack(spacing: 10) { ProgressView().controlSize(.small); Text(doing).foregroundStyle(.secondary); Spacer(minLength: 0) }.padding(14).panel(radius: 16) }
+        }
+    }
+    private var owner: PullOwner { .cloud(session.id) }
+
     private var bring: some View {
         ActionRow {
             HStack(spacing: 10) {
@@ -148,6 +162,9 @@ struct CloudPage: View {
                 }
             }
             Gap()
+            if session.request?.state != .open {
+                Button("Pull request…") { model.pulls.ask(owner) }.help("Shows what is written on GitHub, and opens it when you say so.").accessibilityIdentifier("project-control.cloud.pull-request")
+            }
             Button("Only fetch the branch") { bringHome(opens: false) }.help("Makes the branch, and leaves the project's files as they are")
             Button { bringHome(opens: true) } label: { if isBringing { ProgressView().controlSize(.small).frame(width: 90) } else { Text("Open it here") } }
                 .buttonStyle(.borderedProminent).help("Fetches the branch and opens it in the project. Work that is not committed is never touched.")
@@ -191,6 +208,10 @@ struct CloudPage: View {
             if session.hasWork {
                 Button("Open its branch here") { bringHome(opens: true) }
                 Button("Only fetch its branch") { bringHome(opens: false) }
+                if session.request?.state != .open {
+                    Button("Open a pull request…") { model.pulls.ask(owner) }
+                    Button("Look for its pull request on GitHub") { Task { await model.pulls.search(owner) } }
+                }
             }
             Button("Continue on this Mac…") { model.show(cloud.goOnHere(session)) }.help("Opens a new session here with a first prompt about it. You send it.")
             if session.state == .working || session.state == .paused || session.state == .needsOwner { Button("Mark as over") { cloud.settle(session.id) } }

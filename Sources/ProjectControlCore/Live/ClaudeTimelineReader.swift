@@ -445,6 +445,8 @@ struct ClaudeTimelineReader {
         // The window of the model that did most of the talking.
         let windows = (message["modelUsage"].objectValue ?? [:]).values.sorted { ($0["outputTokens"].intValue ?? 0) > ($1["outputTokens"].intValue ?? 0) }
         if let size = windows.first?["contextWindow"].intValue, size > 0 { window = size }
+        let report = SessionUseReport(soFar: .claude(models: message["modelUsage"]), last: .claude(message["usage"]))
+        if report != SessionUseReport() { updates.append(.used(report)) }
         for id in (message["user_message_uuids"].arrayValue ?? []).compactMap(\.stringValue) {
             guard let prompt = outgoing.removeValue(forKey: id) else { continue }
             updates.append(read(prompt, id: id, after: true, at: now))
@@ -516,7 +518,7 @@ enum ClaudeUserText {
         func notice(_ text: String, detail: String? = nil) -> [TimelineEntry] {
             [TimelineEntry(id: id, date: date, content: .notice(TimelineNotice(text, detail: detail)))]
         }
-        let text = removing("system-reminder", from: raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = SessionFacts.removed(from: removing("system-reminder", from: raw)).trimmingCharacters(in: .whitespacesAndNewlines)
         switch origin {
         case "task-notification":
             return notice(inside("summary", of: text) ?? "Background work finished.")

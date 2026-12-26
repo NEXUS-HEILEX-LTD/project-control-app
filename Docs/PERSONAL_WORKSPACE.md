@@ -1,7 +1,7 @@
 # Workspace guide
 
 A [video](https://nexus-heilex-ltd.github.io/project-control-app/) shows the first steps in under
-two minutes. This guide has all of it.
+two minutes, as they were in 0.3.0. This guide has all of it.
 
 ## Set up
 
@@ -16,8 +16,8 @@ two minutes. This guide has all of it.
    later, with the + button on Home and Projects or in Settings, also a folder without
    Git. Without this step a prompt still goes to any folder you pick.
 
-Nothing starts by itself. A session works when you send it something, or when you start a
-command to all projects.
+Nothing starts by itself unless you want that. A session works when you send it something,
+when you start a command, or at a time that you set; see "At set times".
 
 ### Sign in
 
@@ -43,11 +43,12 @@ and an earlier sign-in stays as it was.
 
 The same command line stands at the foot of Home, of every project, and of every session.
 
-- **On Home** the line speaks to all your projects at once; see "To all projects". To start
-  one session, choose a project and the tool, write what should be done, and press Return.
-  Check several projects, or choose both tools, and a session starts in each. What you chose
-  last stays.
-- **On a project's page** the line starts a session there.
+- **On Home** the line speaks to the Manager of all your projects; see "Ask the Manager" and
+  "To all projects". To start one session, choose a project and the tool, write what should be
+  done, and press Return. Check several projects, or choose both tools, and a session starts in
+  each. What you chose last stays.
+- **On a project's page** the line starts a session there, or speaks to the project's own
+  Manager; see "To one project".
 - **In a session** it goes on with that session.
 
 "New session" at the top of the sidebar (Command-N) starts one beside the session or in the
@@ -129,8 +130,16 @@ an earlier session, the choices open after the name, and a few letters find one.
 | `/diff`, `/copy`, `/export` | Shows the changed files, copies the last answer, or saves the conversation as a Markdown file |
 | `/rename`, `/stop`, `/close` | Gives the session another name, stops what runs, or puts it away here |
 | `/open`, `/memory` | Opens the folder in the Finder, a terminal, or an editor, or the instructions (`CLAUDE.md`, `AGENTS.md`) in an editor |
-| `/tool` | On Home and on a project's page: Claude Code, Codex, or both |
+| `/tool` | On Home and on a project's page: Claude Code, Codex, or both. On a project's page also its Manager. On the Manager's page: which tool it thinks with |
+| `/worktree`, `/cloud` | Gives the next session a branch of its own, or runs it in the cloud. Again: as before |
+| `/later [prompt]` | Runs a prompt at another time, once or again and again. `/every` and `/schedule` do the same |
+| `/setup`, `/remember <one sentence>` | What the sessions of the project are told, and one more thing that they should know |
+| `/suggest` | A session looks at the project and proposes what to do next |
+| `/pause` | Stops what works in the project, and lets nothing begin there by itself. Again: it goes on |
 | `/usage`, `/login`, `/help` | What was used, the window to sign in, these keys and signs |
+
+On the Manager's page `/new` begins another conversation with it, `/resume` opens an earlier one,
+and `/plans` leads to the page for goals and tasks.
 
 Codex itself has `/compact` and `/review` here, and Project Control adds `/init`, which asks
 it to write an `AGENTS.md`. Claude Code brings its own `/init`, `/clear`, and `/usage`.
@@ -170,21 +179,48 @@ runs it.
 
 On Home a command runs once in each project you checked.
 
+### Ask the Manager
+
+The Manager stands below Home in the sidebar. It is one conversation about all of your projects,
+and you write to it as you would in Claude Code or Codex: "Which of my projects have to do with
+maps?", "What needs me today?", "Go on with everything that failed."
+
+- **You see what it does.** What it searches and opens stands in the conversation, and the answer
+  appears as it is written. Add something while it works, or stop it with Escape. Where it
+  cannot answer it says why, with the one thing that helps, such as signing in.
+- **It knows how your projects stand.** With each message Project Control tells it what it knows
+  about every project: its folder, branch, version tags, last commits, the names of the files at
+  the top, its goal and open tasks, its last sessions, and what happened since you wrote last.
+  "What the Manager was told", in the menu ••• at the top, shows all of it.
+- **It looks into the folders of your projects** for the rest, and nowhere else. It only reads: it
+  changes no file and does not reach the internet. Files that hold keys as a rule, such as `.env`,
+  stay closed. It also looks into a project that you paused, but gives it no work. A folder without
+  Git is no project here; it knows only how many of those lie beside your projects.
+- **The projects that it names are one click away,** right below its answer.
+- **To have something done, say so.** Then its answer ends with a plan, which waits below the
+  conversation until you start it; see "To all projects".
+- **On Home** you write to the same Manager. A card there shows its steps and its answer, and
+  "Open the conversation" leads to the rest.
+- **Conversations stay,** also after a restart. "New conversation" at the top begins another one,
+  and the clock beside it has the earlier ones. They stand in no list of sessions.
+- **Which tool it thinks with** you choose in its line, or in Settings, where its model stands as
+  well. The other tool does not know what was said, so a new conversation begins, which is told
+  your last questions and the answers in short.
+
 ### To all projects
 
-Say on Home what you want, in your own words: "Finish all projects that have not reached
-their first release", "Bring the dependencies of all Swift projects up to date", "Which
-projects have changes that are not committed?" `/all` and the words do the same from every
-page, and so does "Command all projects" in Command-K and on the Manager's page.
+Tell the Manager what you want to have done, on its page or on Home, in your own words: "Finish
+all projects that have not reached their first release", "Bring the dependencies of all Swift
+projects up to date". `/all` and the words do the same from every page, and so does "Command all
+projects" in Command-K.
 
-**1. The Manager finds out which projects you mean.** It gets your words and what Project
-Control knows about every project: its name, branch, version tags, last commits, the names
-of the files at the top of its folder, its goal and open tasks, its last sessions, and how
-far it came with your last command. It reads no files and has no tools. "What the Manager
-was told" shows all of it. A question gets an answer, and nothing starts.
+**1. The Manager finds out which projects you mean.** It knows how each of them stands, and where
+that does not settle it, it looks into the files. A question gets an answer, and nothing starts.
 
-**2. You see the plan, and start it with Command-Y.** It names every project it chose, and
-under "left out" every other one with the reason. Before you start it you can
+**2. You see the plan, and start it with Command-Y,** or with the words "start it". They count for
+the plan in the last answer; what you write while the Manager still answers goes to it instead.
+The plan names every project it chose, and under "left out" every other one with the reason.
+Before you start it you can
 
 - take projects in or out, and choose the tool for each;
 - open a project to read exactly what is sent there, and change what all of them are told;
@@ -198,8 +234,8 @@ under "left out" every other one with the reason. Before you start it you can
 | How many at once | As many as fit | As many as your Mac has room for, or never more than the number you choose |
 | Rounds | Up to 10 | How often a session may go on by itself before it waits for you |
 | Tool | Each project's own | The one used there last, or Claude Code or Codex for all of them |
-| Where | On this Mac | Or in the cloud of the tool. This one is not kept for the next command; see below |
-| Next time start at once | Off | The plan is carried out without showing it to you first. The Manager then learns nothing that others wrote in projects you have not said you trust |
+| Where | In the project's folder | Or each on a branch of its own, or in the cloud of the tool. The cloud is not kept for the next command; see below |
+| Next time start at once | Off | The plan is carried out without showing it to you first. The Manager then looks only into folders that you have said you trust |
 
 **3. All of them work at the same time.** Every project gets a session of its own, an
 ordinary one that you can open, watch, and write in. It is told your words, what the Manager
@@ -213,7 +249,8 @@ project with what it does right now. A click opens its session. Projects that ne
 first and stand under "Needs you" with their question. Answer there, let it go on without an
 answer, or leave it. "Pause" lets the running turns end and begins nothing new, "Stop all"
 ends them, and "Go on with the others" starts again what is not done. After a restart nothing
-goes on until you say so.
+goes on until you say so. The conversation with the Manager has the same panel, and a line for
+every project that is done, needs you, or failed.
 
 What makes a project wait, and its tile says which one it is:
 
@@ -225,7 +262,8 @@ What makes a project wait, and its tile says which one it is:
   until it opens again and goes on by itself. What has not begun goes to the other tool,
   unless you named one.
 - **Another session in the same folder.** Two would change the same files, so the second one
-  waits.
+  waits, unless each works on a branch of its own.
+- **A pause.** You have paused the project.
 - **A sign-in** that is missing. It is asked for once, for all of them. Where only the cloud
   of a tool turns your sign-in down, what runs on this Mac goes on.
 - **A tool that does not answer.** On a very busy Mac one can be too slow to say how it
@@ -241,6 +279,99 @@ work at once, and they go on while it sleeps. A number of sessions that you chos
 counts. A turn there ends by itself, but the next round goes out only while Project Control is
 open; after a restart, "Go on" lets all of them go on. When projects are done, "Open them here"
 brings the branches home, for all of them at once.
+
+**On branches of their own.** Choose "Each on its own branch", or say so in the command, and
+no project's folder changes while the sessions work. At the end "Take all in…" puts what they
+did into the projects; the next part says how that goes.
+
+### To one project
+
+A project has a Manager of its own. Its conversation is the tab "Manager" of the project's page.
+You can also choose it in the line there, where the tool stands. It looks only into this project,
+and is told more about it than the one for all: also your instructions, what its sessions
+remember, and how far each of them is with its branch. What you write there can be
+
+- **a question,** such as "How far is the import?" It looks that up, answers, and starts nothing;
+- **something for a session that is there.** It passes your words to that one;
+- **new work.** Where it falls into pieces that do not need each other, each piece gets a
+  session, up to twelve. You see the plan first, as with a command to all projects, and
+  "Give each its own branch" lets them all work at the same time.
+
+### On a branch of its own
+
+Two sessions in one folder change the same files. So a session can have a branch and a folder
+of its own, and any number of them work on one project at the same time. Choose **Own branch**
+where the line says **This Mac**, or type `/worktree`. The project keeps that choice. Where
+another session works in the folder right now, the line offers it.
+
+- **It begins with the last commit** of the branch that is open in the project. The line says
+  what it will not have: files that are changed and not committed. What Git ignores is missing
+  too, such as installed packages; the session installs what it needs. Files that it should get
+  all the same, such as local settings, you name in a file `.worktreeinclude` in the project, as
+  for Claude Code's own copies.
+- **Its folder** lies outside of your project, in `~/.project-control/copies`. In the lists the
+  session stands in its project like any other.
+- **What it did** stands above the command line, in commits, files, and lines. "Changes" beside
+  the conversation shows all of it, or only what is not committed yet.
+- **Take into main…**, or how the open branch is called, puts the work into your project. A
+  window shows the commits first, and you choose whether they go in as they are or as one. What
+  is not committed becomes a commit. Nothing is pushed. Changes of your own that are not
+  committed stay as they are; where the work needs the same files, nothing happens, and the app
+  names them.
+- **Where both changed the same places,** nothing is changed at all. "Let it solve them" brings
+  your branch into the session's. The session gets what Git cannot put together, and solves it
+  there. Then you take the work in again.
+- **Pull request…** sends it to GitHub instead; see below.
+- Under ••• you keep only the branch, or throw the work away. That asks first.
+- **Codex** keeps Git's own folder closed for its sessions, here as in every other place. So its
+  work often stays uncommitted, and Project Control commits it when you take it in.
+- **A repository inside of it** is refused, with the reason: its files would not come along. The
+  same holds for a submodule with work that is only in this folder.
+
+After a week without use, a folder goes by itself if the project has all of its work, or if there
+was none. The session stays in the list, and gets its folder again when you go on with it. What
+Git ignores there, such as a local database, goes with the folder, so copy out what you want to
+keep.
+
+This needs a Git repository with a commit, and a folder you trust. Commits that Project Control
+makes are yours: they bear the name your Git uses. Where Git does not know one, a window asks
+for it. No hook of the project runs for them.
+
+### Pull requests
+
+With a project on GitHub, work on a branch can go there as a pull request: from a session with a
+branch of its own on this Mac, and from one in the cloud.
+
+- **Pull request…** opens a window with the title and the text, drafted from what the session
+  said, the branch it goes into, and who can read it. It says when commits of your own go along
+  that GitHub does not have yet. "Open it" sends the branch with your Git, and opens the pull
+  request.
+- **Its row** stands above the command line and says how it is: its checks run, one of them
+  failed, somebody wants changes, it can be merged. A small sign says the same in the lists.
+  New commits of the session wait there until you send them.
+- **Let it repair this** gives the session what the failed checks printed, and what people who
+  work on the repository wrote.
+- **Let it solve this** stands there when the branches do not fit together any more. Project
+  Control brings the other one in as far as Git can do that alone, and the session gets the rest.
+- **Repair it by itself,** in the window and under •••, does all of that without a click, and sends
+  the new commits. After five times in a row it waits for you. It needs Project Control to be
+  open.
+- **Merge…** shows how the repository can merge, and up to which commit. If somebody has added one
+  since, GitHub refuses.
+- **Merge when ready…** stands there while something is missing. Where a rule of the repository
+  holds it back, GitHub merges it as soon as the rules allow it, with what is added until then.
+  Where no rule waits for the checks, GitHub would merge it at once. So Project Control waits for
+  them, for up to a day, while it is open, and merges only the commit that you saw. If a check
+  fails or a new commit comes, it waits for you again. The window says which of the two it is.
+- When it is merged, **Update "main" here** brings the project on this Mac up to date.
+
+Everybody can write about a pull request in a public repository. The words of people who do not
+work on it stand under "What others wrote", with a mark. A session gets them only when you give
+them to it, one by one.
+
+All of this uses GitHub's own program, [`gh`](https://cli.github.com), with your sign-in there,
+which Project Control never sees. Without `gh` the branch goes to GitHub all the same, you finish
+the pull request on GitHub's page, and checks and remarks do not show here.
 
 ### In the cloud
 
@@ -290,10 +421,11 @@ Command-F finds words in everything that was said and done, also in what is fold
 Command-G goes to the place before it, and "Look further back" reads older parts. The panel
 on the right (Option-Command-I) has:
 
-- **Changes:** everything that is not committed, file by file, with "Ask it to commit…";
+- **Changes:** everything that is not committed, file by file, with "Ask it to commit…". On a
+  branch of its own: everything since it began;
 - **Plan:** the session's own list of steps, and what runs in the background;
-- **Details:** model, how much of its memory is used, its task, folder, whether the
-  project's own settings load, and the ID.
+- **Details:** model, how much of its memory is used and how many tokens in all, its task,
+  folder, whether the project's own settings load, and the ID.
 
 ### Go on with any session
 
@@ -343,7 +475,8 @@ while it was working.
   but Claude Code leaves it out of its `/resume` list and of `claude --continue`.
   `claude --resume <ID>` opens it, and so does "Open in Terminal" in the ••• menu.
 - Sessions that work here stop when Project Control quits. It asks first, and keeps the
-  prompts they had not read yet.
+  prompts they had not read yet. "Keep this Mac awake while a session works", in Settings, keeps
+  the Mac from sleeping by itself meanwhile. Closing the lid still sends it to sleep.
 - Claude Code's own rewind, in a terminal, can also bring files back to an earlier state.
   Project Control goes back only in the conversation.
 - Commands that open a screen of their own in a terminal work only there. The list that
@@ -351,9 +484,73 @@ while it was working.
 - In a Codex session, the commands you ran with `!` are known to Codex, but its own record
   does not list them. They are no longer shown once the session is read again after a
   restart.
-- Project Control makes no commits and pushes nothing. Commits are made by the session you
-  ask. All it does in Git is to fetch the branch of a session in the cloud, and to open it when
-  you say so.
+- Project Control changes nothing in Git without your click: it takes the work of a branch in,
+  sends a branch to GitHub, brings one home, or throws one away. Two things follow from an
+  earlier click: a pull request that may repair itself gets its session's commits, and the branch
+  of a session goes when the project has all of its work and nobody has used it for a week.
+  Nothing is ever pushed with force, and only branches that were made for a session are deleted.
+
+## Set up a project once
+
+Each project has a page for what all of its sessions share: **Setup**, beside Overview, or
+`/setup`. At its foot "What a new session here is told" shows it word for word.
+
+### What its sessions know
+
+- **Instructions** are your own words for every new session, in both tools, up to 16,000
+  characters. They stay in Project Control. What stands in the repository, `CLAUDE.md` and
+  `AGENTS.md`, counts as before. A session that is there already keeps what it began with.
+- **What sessions remember** are single sentences that every new session gets as well. Write one
+  there, or with `/remember`. A session that learns something lasting proposes one. It waits
+  on Setup until you keep it, or is kept at once if you want that.
+- **Other folders** hold files that its sessions may read and change too, such as a library that
+  several projects share.
+- **New sessions start with** the tool, the model, how freely it works, and its place: the
+  project's folder, or a branch of its own. Without a choice there it is what you used last.
+  Never full access, and never the cloud.
+
+### What comes next
+
+A session that comes across more work than you asked for can propose it. That stands under its
+answer and on the project's page, in the session's own words. **Start** begins a session with
+them, and "Start all" one for each, on branches of their own. Under ••• you keep one as a task,
+or schedule it. Nothing of it begins by itself.
+
+`/suggest`, or "Suggest what to do next" in the project's menu, has a session look at the project
+for that. It changes nothing.
+
+### Questions between projects
+
+A session can ask another project of yours something, such as which port its service uses. A card
+shows the words, who asks, and whom. **Allow once** gives them to a session of that project, and
+the answer goes back to the one that asked. **Always allow** does the same from now on without a
+card, five times an hour at most; what is more waits for you. On Setup you take that back, and
+switch such questions off.
+
+### At set times
+
+`/later` and a prompt, or + beside "Scheduled prompts" on Setup and in Tasks, runs it at another
+time: once, every so many hours, every day, from Monday to Friday, or every week. It goes to one
+project, or to all of them through the Manager, whose plan then waits for you as usual.
+
+- It runs **only while Project Control is open and this Mac is awake.** One whose time was missed
+  runs once as soon as it can. You can switch that off for each.
+- At first it works with "Auto", because perhaps nobody is there to answer. You can choose another
+  way, but never full access. In the cloud it can run as well, once you have allowed that.
+- If the last one still works, the next one is left out. Where something stood in the way, such as
+  a sign-in or a folder of which you never said that you trust it, Home says so, and one click
+  runs it.
+
+### When a plan is used up
+
+A session that stops because the limit of your plan is reached goes on by itself as soon as it
+opens again. Its page says when, with "Go on now" and "Don't go on". Setup has a switch for it.
+
+### Pause
+
+`/pause`, or **Pause** on Setup and in the project's menu, stops what works in a project. Nothing
+begins there by itself until you press **Resume**: no scheduled prompt, no part of a command to
+all projects, and no question of another project. What you write yourself still goes out.
 
 ## See everything in one place
 
@@ -392,14 +589,32 @@ worked on last at the top.
 - Projects where nothing happened for two weeks are behind "All projects", unless they are
   pinned or have open tasks. The ••• beside "Projects" lists them too, sorts by name, and
   brings back the ones you hid.
-- At the foot are Tasks, Tokens (in a build that counts them), and Manager, the records (Attention, Evidence,
+- The Manager stands right below Home, with a sign while it works, when it has answered, and when
+  it has a plan for you.
+- At the foot are Tasks, Tokens (in a build that counts them), the records (Attention, Evidence,
   Relationships, Reports, and Sources & Privacy), and Settings. The Go menu has every page.
 
-**A project** has a line of tabs. Overview shows its goal, what its sessions ask, how its
-branch compares with the remote, its sessions, the commits made since you last marked
-results as seen, its open tasks, and, where they are counted, its tokens. Then come the sessions at hand: those that
-work or need you, and those you opened. The cross on a tab puts a quiet one away here, and +
-starts another. Evidence holds the records for releases and your decisions about them.
+**A project** has a line of tabs. Overview shows its goal, what its sessions ask and propose, how
+its branch compares with the remote, its sessions, the commits made since you last marked
+results as seen, its open tasks, and, where they are counted, its tokens. Manager is the
+conversation about this one project. Then come the sessions at hand: those that work or need you,
+and those you opened. The cross on a tab puts a quiet one away here, and + starts another. Setup is
+described above; it also lists how many tokens each session has used here. Evidence holds the
+records for releases and your decisions about them.
+
+On Overview the sessions stand in groups, by what comes next:
+
+| Group | What is in it |
+|---|---|
+| Ready for review | Work on a branch that your project does not have yet, or an open pull request |
+| Waiting on you | It asks something, or its last turn failed |
+| Working | It works, or waits for its plan to open again |
+| Landing | GitHub merges its pull request as soon as nothing stands in the way |
+| Idle | It is at rest, and nothing waits |
+| Resolved | Its work is in the project, or nobody needed it for a week. A click unfolds the group |
+
+A right click on a session, "Mark as resolved", puts it there yourself, and "Open it again" takes
+it out. Whatever happens in it later does that as well.
 
 Sessions are listed again every 10 seconds while the app is in front and every 30
 seconds behind. Repositories are read every five minutes and when you come back to
@@ -426,7 +641,7 @@ What the list cannot show:
 |---|---|
 | Command-K | Any session, project, page, or a new session |
 | Command-J | The next session that needs you |
-| Command-N | A new session where you are |
+| Command-N | A new session where you are. On the Manager's page a new conversation |
 | Command-Shift-N | A new task |
 | Option-Command-Down, Option-Command-Up | The next project of the sidebar, and the one before |
 | Control-Tab, Control-Shift-Tab | The next tab of the project, and the one before |
@@ -454,14 +669,15 @@ They all stand in the menus as well.
    finished. After your own checks, "Mark as done" above the line of its session, or
    `/done`, finishes it, and the next one that nothing blocks is offered there.
 3. To have the work done in many projects, give a command to all of them; see "To all
-   projects". "Do it in my projects" on the Manager's page makes one of what you wrote there.
-4. In Manager, choose a project or Portfolio and ask for priorities or a breakdown.
-   Manager conversations run in Project Control's own empty folder, with no tools, so no
+   projects". "Do it in my projects" on the page Plans makes one of what you wrote there.
+4. In Plans, which a button at the top of the Manager's page opens, choose a project or
+   Portfolio and ask for priorities or a breakdown. These conversations are about goals and
+   tasks only. They run in Project Control's own empty folder, with no tools, so no
    repository files or instructions (`CLAUDE.md`, `AGENTS.md`) are read; the context
    below is all they receive.
    A project conversation sends only that project's plan, tasks, milestones, up to
    20 evidence summaries, and its recorded token totals; only Portfolio sends every
-   project. Before you send, the Manager shows a summary and the exact context
+   project. Before you send, the page shows a summary and the exact context
    document. Each proposal appears in the conversation that produced it, with
    nothing selected. Each change names the task, milestone, or plan it touches and
    lists the fields it adds or changes (old value → new value); deletions name the
@@ -476,8 +692,9 @@ They all stand in the menus as well.
 Turning a switch on or off, trusting a folder, allowing or refusing a request, moving a
 session here, assigning usage, and similar decisions are recorded in Settings under "Your
 recent decisions". Restoring a backup or recovery kit always turns the session list, the
-work in sessions, full access, and token counting off, and keeps only those folders
-trusted that are trusted now.
+work in sessions, full access, token counting, and every scheduled prompt off, and keeps only
+those folders trusted that are trusted now. What you had allowed once and for all is asked
+about again, and no pull request repairs itself until you say so.
 
 ## How the tools are run
 
@@ -491,7 +708,8 @@ the same programs as one in your terminal.
 `--permission-prompt-tool stdio` for its questions and the chosen `--permission-mode`.
 Your own settings, hooks, servers, and skills apply as in a terminal. In a folder you do
 not trust, `--setting-sources user` keeps the project's settings, hooks, and `.mcp.json`
-servers out. After ten quiet minutes the process ends and starts again with your next
+servers out. What the sessions of a project are told goes in as an addition to the system prompt
+when a session begins, and further folders with `--add-dir`. After ten quiet minutes the process ends and starts again with your next
 prompt, under the same session ID. A session needs your `claude.ai` plan: environment
 variables that would bill an API account or a cloud provider instead stop it before
 anything starts. A sign-in with a Claude Console account, which is billed per use, counts
@@ -500,7 +718,8 @@ as none.
 **Codex** runs once for all sessions, as `codex app-server`. Your own Codex configuration
 applies, with its servers. The sandbox and approval policy follow the choice in the table
 above; the network stays off inside the sandbox. In a folder you do not trust, Codex is
-told not to load the project's configuration.
+told not to load the project's configuration. What the sessions of a project are told goes in as
+developer instructions, and further folders as places where the sandbox lets it write.
 
 **Your own commands**, those after `!`, pass through neither tool. Each runs in your login
 shell (zsh, bash, sh, ksh, dash, or fish; in place of another one, zsh), which reads
@@ -512,10 +731,27 @@ form in which each tool notes the commands of its own user, so that it is not ta
 your words. A prompt sent after a command goes when that is done, unless it goes on
 behind. Up to 100 commands wait for a prompt; an older one only you see.
 
-**The Manager** runs apart from both, with everything off: no tools, no servers, no hooks,
-no project settings, and in Codex a read-only sandbox. Whatever its conversation asks to
-be allowed is refused. A command to all projects is one question to it, in a conversation of
-its own; what it answers can name only projects and sessions that it was told about.
+**The Manager** is a session of one of the two tools as well, in Project Control's own empty
+folder and kept to reading. The folders of your projects are opened for it with each message,
+and nobody is asked: what is not allowed is refused.
+
+- Claude Code runs with `--restricted`, no servers and no hooks, and has only its tools `Read`,
+  `Grep`, and `Glob`.
+- Codex reads with commands, in a sandbox that shows them the folders of your projects and the
+  system's own programs, for reading and without a network. If Codex does not confirm this
+  sandbox, nothing is sent. Its servers, hooks, plugins, and apps are off.
+- Neither loads the settings, instructions, hooks, skills, or servers that a project brings
+  along. What stands in its files is something to read and no order.
+- For a plan it can name only projects and sessions that it was told about.
+
+A conversation under **Plans** has no tools at all, and whatever it asks to be allowed is
+refused.
+
+**Git** is your own, with your settings, for branches of their own and for what goes to GitHub or
+comes from there. It runs only in folders you trust, with hooks and helper programs of the
+repository switched off, and it never asks for a password. **`gh`** is used as it is installed,
+for pull requests only: `gh pr create`, `view`, `merge`, and `ready`, and to read the remarks and
+what a failed check printed. Both are looked for where your terminal would find them.
 
 **Signing in** is done by the tools as well: by `claude auth login`, and by the Codex
 service with `account/login/start`. Claude Code opens its page itself; the page Codex
@@ -536,13 +772,21 @@ References: [Codex app-server](https://learn.chatgpt.com/docs/app-server),
 
 A prompt of yours is sent once. If a tool ends before it read one, the prompt is marked and
 comes back to you; it is never sent again by itself. If a tool ends in the middle of a turn,
-the session says so, and your next prompt starts it again. Only in a command to all projects
-does Project Control go on by itself, at most for the rounds you chose; there it also sends
-again what a tool gave back unread, twice at most.
+the session says so, and your next prompt starts it again. Project Control writes to a session
+without your click in five cases only, and you can switch off each:
+
+- in a command, "Go on" for the next round, at most as often as you chose. There it also sends
+  again what a tool gave back unread, twice at most;
+- a prompt that you scheduled, at its time;
+- "Go on", when a session stopped at the limit of your plan and that opens again;
+- what failed in a pull request that you told to repair itself, five times in a row at most;
+- a question between two projects that you always allow, five times an hour at most, and the
+  answer to any question that you let through.
 
 A session can run in one place at a time. Project Control knows when a Claude Code session
 is open in a terminal, and when a Codex thread has a running turn, and does not write to it
-then. Two sessions in one folder can change the same files, as in two terminals.
+then. Two sessions in one folder can change the same files, as in two terminals. A branch of its
+own for each prevents that.
 
 ### Accepted risks
 
@@ -563,16 +807,34 @@ rather than hidden:
   the repository can also write on that branch.
 - A command to all projects lets many sessions work without you beside them, at first with
   Auto. Choose "Ask first" or "Plan first" where that is too much. What a project's files
-  tell its session stays in that project's session; what the Manager reads of a project,
-  such as a commit or a file name, could at worst make it choose or word something wrongly,
-  and you see that in the plan. Where plans start at once, it reads such words only from
-  folders you trust.
+  tell its session stays in that project's session.
+- The Manager reads in all your projects within one conversation, and what it reads goes to the
+  maker of its tool. A file in one project could make it say something wrong about another, or
+  choose or word something wrongly. It can change nothing itself, and you see its plan before
+  anything begins. Where plans start at once, it looks only into folders that you trust; one in
+  which it could read others before still shows you its plans first.
+- Files with keys stay closed to the Manager by their names. A key that stands in another file it
+  can read, as every session can. Hide a project, and it hears nothing of it.
+- A branch of its own keeps sessions out of each other's way. It is no fence: in Claude Code a
+  command can still reach your project's folder, as it can reach every other one.
+- A pull request that repairs itself gives a session what the checks printed, and those run the
+  code of the branch. Whoever may push to the repository can put words there. They stand between
+  marks and are named as what they are, and the session works as freely as you set it.
+- What a session wants later ones to know, or asks another project, can come from a file that
+  it read. That is why both wait for you at first. "Keep it without asking me" and "Always allow"
+  give that up for one project.
+- A scheduled prompt works while nobody watches, at first with Auto.
 - Codex keeps the rest of your `~/.codex/config.toml`, such as a `notify` program or a
-  model provider. In the Manager only its servers are off.
+  model provider, also for the Manager and under Plans.
 
 ## Recorded usage
 
-Counting tokens is an extra. It needs the token companion, a separate program that is not
+Under "Usage", the Setup page of a project lists how many tokens its sessions have used while
+they worked here, and its Manager too. The tools report these numbers themselves, and most of
+them are words read again from a cache, which count less towards your plan. What a session used
+in a terminal is missing.
+
+Counting all of it is an extra. It needs the token companion, a separate program that is not
 part of the open source project. A build without it has no Tokens page, and everything else
 in this guide is the same.
 
@@ -603,16 +865,20 @@ billing or quota.
 
 ## Durability and privacy
 
-The conversations of your sessions stay in the tools' own stores. Project Control reads
-them when you open a session and keeps them in memory. Its encrypted checkpoint holds your
+The conversations of your sessions stay in the tools' own stores, and so do those with the
+Manager. Project Control reads them when you open one and keeps them in memory. Its encrypted
+checkpoint holds your
 choices (trusted folders, pins, models, how freely sessions work, which task a session was
 started for), which projects are pinned or hidden and the names you gave them, text you
-typed and did not send, how your sessions in the cloud stand, plans, tasks, Manager
-conversations, and usage snapshots. Of your
-last 12 commands to all projects it keeps the words, what each project was told, and how far
-it came. On a
-session's project it records only that a session worked and how that ended, without a
-prompt, an answer, or the tool's ID.
+typed and did not send, how your sessions in the cloud stand, plans, tasks, conversations
+under Plans, and usage snapshots. It also holds the setup of each project with its
+instructions, what sessions remember and propose, their questions to other projects with the
+answers, your scheduled prompts, which branch and folder belongs to which session, how your pull
+requests stand, and how many tokens a session has used. Of your last 12 commands it keeps the
+words, what each project was told, and how far it came. Of the last 12 conversations with each
+Manager it keeps where they are, their titles, and what the app itself said in them, such as that a
+project is done. On a session's project it records only that a session worked and how that ended,
+without a prompt, an answer, or the tool's ID.
 
 What you run with `!`, and what it prints, is kept in memory only, also for the last 20
 sessions you put away, and so are the last 200 prompts and commands that the up arrow and
@@ -629,9 +895,9 @@ Project Control first saves an encrypted backup of the database to
 backup cannot be written, storage stays locked and nothing is upgraded. The backup
 opens only with this Mac's Project Control Keychain key.
 
-Every checkpoint re-encrypts the whole application state, so the Manager's streamed text
+Every checkpoint re-encrypts the whole application state, so text that streams in under Plans
 and usage updates change memory immediately but share one checkpoint at most once per
-second. Your own actions save at once. Retained Manager history is capped: finished
+second. Your own actions save at once. The history under Plans is capped: finished
 messages keep 256 KiB, results 32 KiB (each with a marker saying how much was dropped),
 and the oldest finished messages are dropped beyond 400 per conversation or 4,000 in
 total. Existing AES-GCM, Keychain, backup, recovery, and interrupted activation controls
@@ -649,10 +915,13 @@ both tools' protocols, token reconciliation, and coherent API scans. The
 `ProjectControlAppTests` target drives the app's own models against stand-ins for both
 tools: starting, signing in, the trust question, permission requests, questions and plans,
 prompts that wait and come back, stopping, a tool that ends in the middle of a turn, going on with
-earlier sessions, copies and hand-overs, moving a session here, full access, a restore, and
+earlier sessions, copies and hand-overs, moving a session here, full access, a restore, the
+conversation with the Manager: what it looks up, its answers and plans, and why there is none, and
 commands to all projects: the plan, many sessions at once, rounds, limits, lost sign-ins,
 questions, and a restart. Sessions in the cloud, one by one and in such commands, run against a
-stand-in for both clouds and a folder that plays GitHub.
+stand-in for both clouds and a folder that plays GitHub. Branches of their own are made, taken in,
+and thrown away in real Git repositories of the tests, pull requests run against a stand-in for
+`gh`, and scheduled prompts against a clock of their own.
 `Scripts/smoke-workspace.sh` does the same once in the packaged app, with a command to three
 projects, first on this Mac and then in the cloud, a Manager proposal, token counts from
 synthetic transcripts in a build with the companion, and an encrypted relaunch.
@@ -681,7 +950,9 @@ nothing.
 account: each tool gets an empty home, a made-up sign-in, and a stand-in for the model that
 answers on your Mac. No prompt leaves it, and nothing counts on your plan. They cover a
 change allowed and one refused, prompts sent on the way, stopping, questions, pictures,
-copies, commands you ran yourself, and a sign-in that is not taken any more.
+copies, commands you ran yourself, and a sign-in that is not taken any more. For the Manager they
+show that it reads in the projects it is given and nowhere else, opens no file with keys, changes
+nothing, and gets no instructions, skills, hooks, or servers from a project.
 `CloudToolOfflineTests` ask the same tools for a session in the cloud, as far as they come
 without a sign-in. Run both after every update of a tool, with
 `PROJECT_CONTROL_LIVE_OFFLINE=1` and `--filter "LiveToolOfflineTests|CloudToolOfflineTests"` in

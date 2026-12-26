@@ -75,10 +75,19 @@ extension PortfolioModel {
         let place = place, tabs = tabs(in: place)
         var stops: [() -> Void] = tabs.map { tab in { self.open(tab) } }
         var index = tabs.firstIndex { $0.id == openSessionID }
-        if case let .project(id) = place { stops.insert({ self.show(id) }, at: 0); index = index.map { $0 + 1 } ?? 0 }
+        if case let .project(id) = place {
+            var pages = [{ self.show(id) }]
+            if hasManager(id) { pages.append { self.showManager(about: id) } }
+            stops = pages + stops
+            index = index.map { $0 + pages.count } ?? (openSessionID == nil && projectPart == .manager && pages.count > 1 ? 1 : 0)
+        }
         guard let index, stops.count > 1 else { return }
         stops[(index + step + stops.count) % stops.count]()
     }
+
+    /// Whether a project shows the page of its Manager: where it can be asked, or
+    /// was before.
+    func hasManager(_ project: ProjectID) -> Bool { center.isOn || !fleet.managers.earlier(about: project).isEmpty }
 }
 
 /// The pages of one project in a line above them: what it is, its sessions, and
@@ -106,8 +115,12 @@ struct ProjectTabs: View {
         let tabs = model.tabs(in: place), openID = model.openSession?.id ?? model.openCloudSession?.recordID
         HStack(spacing: 4) {
             if let project {
-                PageTab(title: "Overview", isOpen: openID == nil && !model.showsEvidence) { model.show(project) }
+                PageTab(title: "Overview", isOpen: openID == nil && model.projectPart == .overview) { model.show(project) }
                     .help("The project: its sessions, its files, its tasks").accessibilityIdentifier("project-control.tab.overview")
+                if model.hasManager(project) {
+                    PageTab(title: "Manager", isOpen: openID == nil && model.projectPart == .manager) { model.showManager(about: project) }
+                        .help("Knows this project, looks into its files, and gives the work to its sessions").accessibilityIdentifier("project-control.tab.manager")
+                }
                 if !tabs.isEmpty { Divider().frame(height: 16).padding(.horizontal, 2) }
             }
             ScrollViewReader { proxy in
@@ -123,7 +136,9 @@ struct ProjectTabs: View {
             if let folder { NewTabButton(model: model, folder: folder) }
             Spacer(minLength: 8)
             if let project {
-                PageTab(title: "Evidence", isOpen: openID == nil && model.showsEvidence) { model.showEvidence(of: project) }
+                PageTab(title: "Setup", isOpen: openID == nil && model.projectPart == .setup, news: model.center.context(of: project).proposed.count) { model.show(project, .setup) }
+                    .help("What its sessions are told and start with, and what goes on by itself").accessibilityIdentifier("project-control.tab.setup")
+                PageTab(title: "Evidence", isOpen: openID == nil && model.projectPart == .evidence) { model.show(project, .evidence) }
                     .help("The records behind a release decision: reported states, your decisions, and where they come from")
                     .accessibilityIdentifier("project-control.tab.evidence")
             }
@@ -151,12 +166,16 @@ private struct TabLook: ViewModifier {
 private struct PageTab: View {
     let title: String
     let isOpen: Bool
+    /// So much waits there for the owner's word.
+    var news = 0
     let open: () -> Void
     @State private var isHovered = false
     var body: some View {
         Button(action: open) {
-            Text(title).font(.callout.weight(isOpen ? .medium : .regular)).foregroundStyle(isOpen ? .primary : .secondary).fixedSize()
-                .padding(.horizontal, 10).modifier(TabLook(isOpen: isOpen, isHovered: $isHovered))
+            HStack(spacing: 5) {
+                Text(title).font(.callout.weight(isOpen ? .medium : .regular)).foregroundStyle(isOpen ? .primary : .secondary)
+                if news > 0 { Text("\(news)").font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(Palette.needsYou).accessibilityLabel("\(news) waiting for you") }
+            }.fixedSize().padding(.horizontal, 10).modifier(TabLook(isOpen: isOpen, isHovered: $isHovered))
         }
         .buttonStyle(.plain).accessibilityAddTraits(isOpen ? .isSelected : [])
     }

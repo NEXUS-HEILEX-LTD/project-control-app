@@ -106,7 +106,7 @@ private struct FindCommands: View {
     @ObservedObject var model: PortfolioModel
 
     var body: some View {
-        let search = model.openSession?.search
+        let search = (model.openSession ?? model.openManager)?.search
         Button("Find…") { model.find() }.keyboardShortcut("f")
         Button("Find Earlier") { search?.move(-1) }.keyboardShortcut("g").disabled(search?.found.isEmpty != false)
         Button("Find Later") { search?.move(1) }.keyboardShortcut("g", modifiers: [.command, .shift]).disabled(search?.found.isEmpty != false)
@@ -122,14 +122,14 @@ private struct SessionCommands: View {
     @AppStorage(SessionPage.showsInspectorKey) private var showsInspector = false
 
     var body: some View {
-        let session = model.openSession, waiting = sessions.today.needsAnswer + sessions.today.news
+        let session = model.openSession, any = session ?? model.openManager, waiting = sessions.today.needsAnswer + sessions.today.news
         Button("Next That Needs You") {
             let index = waiting.firstIndex { $0.id == session?.recordID }.map { ($0 + 1) % waiting.count } ?? 0
             sessions.open(waiting[index])
         }.keyboardShortcut("j").disabled(waiting.isEmpty || waiting.map(\.id) == [session?.recordID])
         Divider()
-        Button("Stop") { if session?.isWorking == true { session?.stop() } else { session?.interrupt() } }.keyboardShortcut(".")
-            .disabled(session?.canStop != true)
+        Button("Stop") { if any?.isWorking == true { any?.stop() } else { any?.interrupt() } }.keyboardShortcut(".")
+            .disabled(any?.canStop != true)
         Menu("Permissions") {
             ForEach(PermissionLevel.everyday) { level in
                 Button { session?.setLevel(level) } label: { if session?.settings.level == level { Label(level.title, systemImage: "checkmark") } else { Text(level.title) } }
@@ -178,6 +178,8 @@ final class ProjectControlAppDelegate: NSObject, NSApplicationDelegate {
         guard Self.mayStop(model.center.working, model.center.runningCommands) else { return .terminateCancel }
         terminating = true
         Task {
+            model.pulls.letGo()
+            model.routines.letGo()
             await model.cloud.letGo()
             await model.center.shutdown()
             model.storeRuns()
@@ -216,7 +218,7 @@ extension ProjectControlAppDelegate: UNUserNotificationCenterDelegate {
 
     private func openNotified(_ id: String?) {
         guard let model else { return }
-        if let session = id.flatMap(model.sessions.current) { model.sessions.open(session) } else { model.open(.home) }
+        model.open(notified: id)
         openMainWindow?()
         NSApp.activate(ignoringOtherApps: true)
     }

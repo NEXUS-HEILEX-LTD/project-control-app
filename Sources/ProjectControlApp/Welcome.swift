@@ -91,7 +91,7 @@ struct ProjectFoldersStep: View {
     private var chosen: [ProjectFolderSuggestion] { suggestions.filter { !unchecked.contains($0.id) } }
     private var detail: String {
         if hasFolders { return model.approvedRoots.map { SortSessionsView.shortPath($0.path) }.joined(separator: ", ") }
-        let effect = "Every Git repository inside becomes a project. Project Control reads its branch, commits, and changed files, and never writes to it."
+        let effect = "Every Git repository inside becomes a project. Project Control reads its branch, commits, and changed files, and changes nothing there unless you ask for it."
         return suggestions.isEmpty ? effect : "Your sessions ran in these folders. " + effect
     }
 
@@ -173,7 +173,7 @@ struct ConnectCard: View {
     @ObservedObject var sessions: SessionCenter
     @ObservedObject var workspace: WorkspaceModel
 
-    static let detail = "Lists your sessions from both tools and lets you work in them here. Project Control runs the tools you already installed, with your own sign-in. Nothing starts by itself: a session works only when you send it something, and it asks before anything you have not allowed."
+    static let detail = "Lists your sessions from both tools and lets you work in them here. Project Control runs the tools you already installed, with your own sign-in. Nothing starts by itself unless you schedule it: a session works when you send it something, and it asks before anything you have not allowed."
 
     var body: some View {
         SetupStep(symbol: "text.bubble", title: "Work with Codex and Claude Code right here", detail: Self.detail) {
@@ -225,6 +225,16 @@ enum FolderPanel {
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
         let folders = panel.urls
         Task { await model.addApprovedRoots(folders) }
+    }
+
+    /// One whose files the sessions of a project may use as well.
+    static func addSharedFolder(_ add: (String) -> Void) {
+        let panel = NSOpenPanel()
+        panel.title = "Add a Folder for This Project"
+        panel.message = "Its new sessions may read and change the files in it."
+        panel.prompt = "Add"
+        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let folder = panel.url { add(folder.path) }
     }
 
     static func addPlainFolder(to model: PortfolioModel) {

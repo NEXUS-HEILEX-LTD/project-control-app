@@ -79,29 +79,31 @@ struct SidebarTests {
         let sessions = [record("Tiles", place.atlas, .working), record("Old", place.atlas, .past), record("Links", place.root.appendingPathComponent("harbor").path, .past)]
         model.sessions.show(AgentSessionCatalog(sessions: sessions, sources: [.codex: AgentSessionSourceState(status: .ok, checkedAt: Date(), sessionCount: 3)]))
         let list = try await List(model); defer { list.close() }
-        // Home, "Working", atlas, "Projects", harbor, and the way to all.
-        #expect(list.count == 6)
-        await list.click(2)
+        // Home, the Manager, "Working", atlas, "Projects", harbor, and the way to all.
+        #expect(list.count == 7)
+        await list.click(3)
         #expect(model.openSession?.title == "Tiles" && model.place == .project(atlas))
         // The row says what goes on, and leads there from the project's page,
         // and from another session of it.
-        model.show(atlas); await list.click(2)
+        model.show(atlas); await list.click(3)
         #expect(model.openSession?.title == "Tiles")
-        model.sessions.open(sessions[1]); await list.click(2)
+        model.sessions.open(sessions[1]); await list.click(3)
         #expect(model.openSession?.title == "Tiles")
         // It is on the screen already.
-        await list.click(2)
+        await list.click(3)
         #expect(model.openSession?.title == "Tiles")
 
         // Where nothing goes on: to where it was left, and then to its page.
-        await list.click(4)
+        await list.click(5)
         #expect(model.openSession == nil && model.place == .project(harbor))
         model.sessions.open(sessions[2])
         await list.click(0)
         #expect(model.openSession == nil && model.place == .page(.home))
-        await list.click(4, times: 2)
+        await list.click(1)
+        #expect(model.place == .page(.manager) && !model.showsPlans)
+        await list.click(5, times: 2)
         #expect(model.openSession?.title == "Links")
-        await list.click(4)
+        await list.click(5)
         #expect(model.openSession == nil && model.place == .project(harbor))
         await model.center.shutdown()
     }
@@ -119,10 +121,10 @@ struct SidebarTests {
         model.show(atlas)
         let list = try await List(model); defer { list.close() }
         // The second line below the name.
-        await list.click(2, down: 46)
+        await list.click(3, down: 46)
         #expect(model.openSession?.title == "Legend")
         // Beside it, the row leads to what is most urgent.
-        await list.click(2)
+        await list.click(3)
         #expect(model.openSession?.title == "Tiles")
         await model.center.shutdown()
     }

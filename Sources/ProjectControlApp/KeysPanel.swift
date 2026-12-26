@@ -4,6 +4,7 @@ import SwiftUI
 /// "?" in an empty field: the signs and keys that work where one writes.
 struct KeysPanel: View {
     let provider: AgentProvider
+    var isManager = false
     let close: () -> Void
 
     typealias Line = (key: String, what: String)
@@ -17,6 +18,9 @@ struct KeysPanel: View {
         ("↑", "What waits, or the last prompt"), ("⌃R", "Find an earlier prompt"), ("esc", "Stop the tool"), ("esc esc", "Clear, or go back to a prompt"), ("⌃C", "Stop what runs, or clear"),
         ("⌃B", "Let your command go on behind"), ("⌃W", "Delete a word, ⌃U the line")
     ]
+    /// The Manager runs nothing of the owner's and asks for nothing, so these do
+    /// nothing there.
+    static func hasUse(_ line: Line, isManager: Bool) -> Bool { !isManager || !["@", "$", "!", "#", "⇧tab", "⌃B", "esc esc"].contains(line.key) }
     static let window: [Line] = [
         ("⌘K", "Go to anything"), ("⌘J", "Next that needs you"), ("⌘N", "New session"), ("⌃tab", "Next tab of the project"),
         ("⌥⌘↓", "Next project"), ("⌘F", "Find in the conversation"), ("⌃O", "Show every step"), ("⌥⌘I", "Changes and details")
@@ -25,8 +29,8 @@ struct KeysPanel: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         HStack(alignment: .top, spacing: 26) {
-            column("Signs", Self.signs(provider))
-            column("While you write", Self.keys)
+            column("Signs", Self.signs(provider).filter { Self.hasUse($0, isManager: isManager) })
+            column("While you write", Self.keys.filter { Self.hasUse($0, isManager: isManager) })
             column("Anywhere", Self.window)
         }
         .padding(.horizontal, 18).padding(.vertical, 15)

@@ -82,7 +82,7 @@ struct CloudGitTests {
 
     @Test("The owner's own way to GitHub stays, and nothing leads to another repository")
     func environment() {
-        let values = CloudGit.environment(["GIT_DIR": "/elsewhere/.git", "GIT_INDEX_FILE": "/elsewhere/index", "GIT_WORK_TREE": "/elsewhere", "GIT_TERMINAL_PROMPT": "1", "GIT_SSH_COMMAND": "ssh -i own", "PATH": "/bin"])
+        let values = OwnGit.environment(["GIT_DIR": "/elsewhere/.git", "GIT_INDEX_FILE": "/elsewhere/index", "GIT_WORK_TREE": "/elsewhere", "GIT_TERMINAL_PROMPT": "1", "GIT_SSH_COMMAND": "ssh -i own", "PATH": "/bin"])
         #expect(values["GIT_SSH_COMMAND"] == "ssh -i own" && values["PATH"] == "/bin" && values["GIT_TERMINAL_PROMPT"] == "0")
         #expect(["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"].allSatisfy { values[$0] == nil })
     }

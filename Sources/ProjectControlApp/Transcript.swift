@@ -158,7 +158,7 @@ struct Transcript: View {
                         showChange: showChange, takeBack: { session.takeBack(row.id) }, tryAgain: { tryAgain(row.id) }, session: session).equatable()
                 }
                 // What it waits for is right below, with the way to answer.
-                if session.isWorking, !session.needsOwner { WorkingLine(session: session) }
+                if session.isWorking || session.isGettingPlan, !session.needsOwner { WorkingLine(session: session) }
                 ForEach(session.queue) { next in
                     switch next {
                     case let .command(run): WaitingRunView(run: run, shell: session.shell)
@@ -248,8 +248,14 @@ struct TimelineRowView: View, Equatable {
 
     @ViewBuilder private var content: some View {
         switch row.content {
-        case let .prompt(prompt): PromptBubble(prompt: prompt, date: row.date, takeBack: takeBack, tryAgain: tryAgain)
-        case let .answer(text): AnswerView(text: text, isStreaming: row.isStreaming)
+        case let .prompt(prompt): PromptBubble(prompt: prompt, date: row.date, isManager: session?.manages != nil, takeBack: takeBack, tryAgain: tryAgain)
+        case let .answer(text):
+            if let session, let managers = session.managers {
+                VStack(alignment: .leading, spacing: 11) {
+                    AnswerView(text: text, isStreaming: row.isStreaming)
+                    if !row.isStreaming { NamedProjects(text: text, model: managers.model, except: session.manages?.project) }
+                }
+            } else { AnswerView(text: text, isStreaming: row.isStreaming) }
         case let .steps(entries): StepsView(entries: entries, folder: folder, isLive: isLast, asked: asked, showsAll: showsSteps)
         case let .shell(run):
             ShellRunView(run: run, stop: { session?.shell.stop(run.id) }, share: { session?.shell.share(run.id, $0) }, again: { session?.runAgain(run) },
@@ -259,7 +265,9 @@ struct TimelineRowView: View, Equatable {
                 Label("Its plan", systemImage: "map").font(.headline)
                 AnswerText(text: text)
             }.panel(padding: 16)
-        case let .notice(notice): NoticeLine(notice: notice)
+        case let .notice(notice):
+            if let session, let managers = session.managers, let line = managers[session]?.lines.first(where: { $0.id == row.id }) { ManagerLine(line: line, model: managers.model) }
+            else { NoticeLine(notice: notice) }
         case let .turnEnd(end, changes): TurnEndView(end: end, changes: changes, folder: folder, showChange: showChange)
         }
     }
@@ -269,18 +277,24 @@ struct TimelineRowView: View, Equatable {
 private struct PromptBubble: View {
     let prompt: TimelinePrompt
     let date: Date?
+    /// It was said to the Manager. That conversation has no copies: the words
+    /// only come back to the line.
+    let isManager: Bool
     let takeBack: () -> Void
     let tryAgain: () -> Void
     @State private var isOpen = false
     @State private var isHovered = false
     @Environment(\.searched) private var searched
     private static let folded = 14
-    static let again = "Change it and try again"
-    static let againHelp = "Opens a copy that ends right before this prompt, with the prompt ready to change. This session stays as it is."
+    private var again: String { isManager ? "Say it again" : "Change it and try again" }
+    private var againHelp: String {
+        isManager ? "Puts these words where you write, to send them again or to change them." : "Opens a copy that ends right before this prompt, with the prompt ready to change. This session stays as it is."
+    }
 
     var body: some View {
-        // Of a command to all projects, its title and the owner's own words.
-        let lines = prompt.text.split(separator: "\n", omittingEmptySubsequences: false), folded = FleetPlan.wrote(prompt.text) ? 3 : Self.folded
+        // Of a command to all projects, its title and the owner's own words, and
+        // of what this app says about a pull request the beginning.
+        let lines = prompt.text.split(separator: "\n", omittingEmptySubsequences: false), folded = FleetPlan.wrote(prompt.text) || PullBrief.wrote(prompt.text) ? 3 : Self.folded
         let part = isOpen ? nil : ConversationSearch.excerpt(prompt.text, searched, around: folded)
         let isLong = lines.count > folded || prompt.text.utf8.count > 4_000 || part != nil
         let shown = part ?? (isOpen || !isLong || searched != nil ? prompt.text : String(lines.prefix(folded).joined(separator: "\n").prefix(2_000)) + " …")
@@ -308,7 +322,7 @@ private struct PromptBubble: View {
                                 Image(systemName: "arrow.uturn.backward").font(.system(size: 11)).foregroundStyle(.secondary)
                                     .frame(width: 22, height: 20).background(Palette.panel, in: RoundedRectangle(cornerRadius: 5)).contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain).help(Self.again + ". " + Self.againHelp).accessibilityLabel(Self.again)
+                            .buttonStyle(.plain).help(again + ". " + againHelp).accessibilityLabel(again)
                         }
                         .fixedSize().offset(x: -52, y: -8)
                     }
@@ -326,13 +340,13 @@ private struct PromptBubble: View {
         }
         .contextMenu {
             Button("Copy") { CopyButton.copy(prompt.text) }
-            if prompt.delivery == .sent { Button(Self.again, action: tryAgain) }
+            if prompt.delivery == .sent { Button(again, action: tryAgain) }
         }
         // Of a long one only the lines around what was found, also where the owner had opened it.
         .onChange(of: searched) { if searched != nil { isOpen = false } }
         .help(date.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "")
         .accessibilityElement(children: .contain).accessibilityLabel("You")
-        .accessibilityAction(named: Self.again) { if prompt.delivery == .sent { tryAgain() } }
+        .accessibilityAction(named: again) { if prompt.delivery == .sent { tryAgain() } }
     }
 }
 
@@ -656,8 +670,19 @@ private struct TurnEndView: View {
 }
 
 /// The last line while the session works: for how long, and on what.
-private struct WorkingLine: View {
+struct WorkingLine: View {
     let session: LiveSession
+
+    /// The Manager's plan is not shown before it is whole, and for many projects
+    /// that takes a while.
+    static func words(_ session: LiveSession) -> String {
+        guard let scope = session.manages else { return "Working" }
+        if session.isReadingFacts { return scope.project == nil ? "Reads how your projects stand" : "Reads how the project stands" }
+        if session.isGettingPlan, !session.isWorking { return "Gets the plan ready" }
+        guard let size = session.planSize else { return "Working" }
+        return scope.project == nil && size > 1 ? "Writing the plan, \(size) projects so far" : "Writing the plan…"
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             if case let .holding(_, reason) = session.phase {
@@ -665,7 +690,7 @@ private struct WorkingLine: View {
                 Text(reason)
             } else {
                 LiveRing(width: 2).frame(width: 12, height: 12).frame(width: 16)
-                Text("Working")
+                Text(Self.words(session)).monospacedDigit()
             }
             if let since = session.phase.since {
                 TimelineView(.periodic(from: since, by: 1)) { context in

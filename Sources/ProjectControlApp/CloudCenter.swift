@@ -177,6 +177,9 @@ final class CloudCenter {
     /// Comes back when all of that is written.
     private func written() async { while mustSave, let saving { await saving.task.value } }
 
+    /// What became of its pull request.
+    func keep(_ request: PullRequest?, for id: String, atOnce: Bool) { change(id, atOnce: atOnce) { $0.request = request } }
+
     private func change(_ id: String, atOnce: Bool = false, _ change: (inout CloudSession) -> Void) {
         guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
         let before = sessions[index]
@@ -322,7 +325,8 @@ final class CloudCenter {
         // Before anything goes out, so that a crash forgets nothing.
         await written()
         guard let session = self[id] else { return }
-        let prompt = CloudBrief.prompt(text, branch: session.branch, from: session.startBranch.map { "origin/" + $0 }), configuration = await center.configuration(session.provider)
+        let project = center.project(of: session.folder), context = project.flatMap { SessionBrief.words(project: model.projectName($0), context: center.context(of: $0), isInCloud: true) }
+        let prompt = CloudBrief.prompt(text, branch: session.branch, from: session.startBranch.map { "origin/" + $0 }, context: context), configuration = await center.configuration(session.provider)
         if withdrawn.remove(id) != nil { return change(id, atOnce: true) { $0.change(to: .failed, "You stopped it before it began.") } }
         if let refusal = refusal(session.provider) { return change(id, atOnce: true) { $0.change(to: .failed, refusal) } }
         let outcome: CloudStart
@@ -536,7 +540,7 @@ final class CloudCenter {
     }
 
     /// The owner's own Git, where they still trust the folder.
-    private func git(_ folder: String) async throws -> CloudGit {
+    func git(_ folder: String) async throws -> CloudGit {
         guard await center.trust(of: folder) == true else { throw AgentRuntimeError.unavailable("You do not trust this project's folder any more, so Git does not run there.") }
         return CloudGit(folder: folder, environment: await center.configuration(.claude).environment)
     }
@@ -604,7 +608,7 @@ final class CloudCenter {
         case .sent:
             signedIn(session.provider)
             talk(id) { $0.entries.append(.init(id: UUID().uuidString, date: sentAt, content: .asked(ReadableText.shown(text)))) }
-            if isOwners { center.typed(text, in: session.folder) }
+            if isOwners { center.typed(text, in: session.folder); model.pulls.ownerWrote(to: id) }
         case .needsSignIn:
             refusedSignIn(session.provider)
             center.openSignIn(session.provider, asksFirst: true)
@@ -649,7 +653,7 @@ final class CloudCenter {
         // In a task of its own: nothing may break Git off while it changes files.
         var home = try await Task { try await git.bringHome(session, opens: opens && !isBusy) }.value
         if opens, isBusy, case let .beside(branch, "") = home { home = .beside(branch: branch, reason: "Another session works in this project now, so its files stay as they are.") }
-        change(id, atOnce: true) { $0.homeTip = $0.tip }
+        change(id, atOnce: true) { $0.homeTip = $0.tip; $0.homeAt = Date() }
         workspace.recordAudit("Work from the cloud brought home", target: session.branch)
         Task { await model.refreshRepositories() }
         return home

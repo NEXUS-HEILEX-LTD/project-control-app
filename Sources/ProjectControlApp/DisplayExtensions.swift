@@ -366,9 +366,9 @@ extension OwnerGateDecision {
 /// What a restore does, for the dialogs that ask before one.
 enum RestoreText {
     private static let counts = TokenCompanionService.Configuration.isBundled()
-    private static let result = "Approved folders, projects, plans, and trusted keys go back to what they were then. Keys you revoked stay revoked. Sessions that work here stop first; they stay in Codex and Claude Code. The session list\(counts ? "," : " and") work in both tools\(counts ? ", and token counting" : "") start turned off."
+    private static let result = "Approved folders, projects, plans, and trusted keys go back to what they were then. Keys you revoked stay revoked. Sessions that work here stop first; they stay in Codex and Claude Code. The session list\(counts ? "," : " and") work in both tools\(counts ? ", and token counting" : "") start turned off, and so does every scheduled prompt."
     /// What the owner reads after one.
-    static let whatIsOff = "The session list\(counts ? "," : " and") work in Codex and Claude Code\(counts ? ", and token counting" : "") are off until you turn them on again in Settings. Keys you revoked stay revoked."
+    static let whatIsOff = "The session list\(counts ? "," : " and") work in Codex and Claude Code\(counts ? ", and token counting" : "") are off until you turn them on again in Settings. Scheduled prompts are off as well. Keys you revoked stay revoked."
 
     static func backup(_ url: URL?) -> String {
         "\(name(url, "The backup")) is checked first and then replaces what Project Control holds now. The current database is kept as an archive if it can be opened. \(result)"

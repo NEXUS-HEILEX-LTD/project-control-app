@@ -80,6 +80,12 @@ final class Draft {
         return commands.filter { $0.skillPath != nil && words.contains(Substring($0.id)) }
     }
 
+    /// What stands in another place to write goes on here, before what is here.
+    func take(over other: Draft) {
+        show([other.text, text].filter { !$0.isEmpty }.joined(separator: "\n\n")); pictures = other.pictures + pictures
+        other.show(""); other.pictures = []
+    }
+
     /// What was not sent after all comes back before what is written now.
     func putBack(_ prompts: [SessionPrompt]) {
         guard !prompts.isEmpty else { return }
@@ -95,6 +101,14 @@ final class Draft {
 final class LiveSession: Identifiable {
     enum History: Equatable { case none, loading, loaded, failed(String) }
     struct Result: Equatable { var outcome: TimelineTurnEnd.Outcome; var date: Date }
+
+    /// What a conversation with the Manager has beyond other sessions: its name
+    /// in this app, and the project it is about. Nil: all of them.
+    struct Managing: Equatable { let conversation: String; let project: ProjectID? }
+    /// Nil for every other session.
+    let manages: Managing?
+    /// One turn of the Manager: what it read, and what it said at the end.
+    struct Turn { let end: TimelineTurnEnd; let heard: [SessionPrompt]; let answer: ManagerAnswer }
 
     /// Stays the same when the tool gives a new session its own ID.
     let id: String
@@ -118,6 +132,8 @@ final class LiveSession: Identifiable {
     private(set) var answering: Set<String> = []
     private(set) var commands: [SessionCommand] = []
     private(set) var context: SessionContextUse?
+    private var counted: SessionUse?
+    @ObservationIgnored private var useCount = SessionUseCount()
     private(set) var settings: SessionSettings
     /// What the tool says it uses, where the owner left the choice to it.
     private(set) var toolModel: String?
@@ -145,6 +161,14 @@ final class LiveSession: Identifiable {
     private(set) var resting: String?
     /// What it needs before it can go on with such a command, in its own words.
     private(set) var asking: String?
+    /// The app reads how the projects stand, to tell the Manager.
+    private(set) var isReadingFacts = false
+    /// While the Manager writes a plan, which is not shown before it is whole:
+    /// how many projects stand in it so far.
+    private(set) var planSize: Int?
+    /// Answers that are there and whose plan is not yet.
+    var plansToCome = 0
+    var isGettingPlan: Bool { plansToCome > 0 }
     let draft = Draft()
     /// What the owner runs in between, in their own shell.
     let shell: OwnerShell
@@ -214,24 +238,43 @@ final class LiveSession: Identifiable {
     /// A turn that ended, until the session has come to rest.
     @ObservationIgnored private var ended: TimelineTurnEnd?
 
-    struct Part: Hashable { let mission: String, project: ProjectID }
-    /// Its part in a command to all projects.
+    /// What the Manager wrote, with the plans in it, by the name of the entry.
+    @ObservationIgnored private var written: [String: String] = [:]
+    /// The folders that it may read in.
+    @ObservationIgnored private var reads: [String] = []
+    /// Turns of the Manager that ended since the last look.
+    @ObservationIgnored private var turns: [(id: String, end: TimelineTurnEnd, heard: [SessionPrompt])] = []
+    var managers: ManagerCenter? { manages == nil ? nil : center.fleet?.managers }
+
+    struct Part: Hashable { let mission: String, piece: WorkPiece }
+    /// Nil until its tool has given it an ID.
+    var address: SessionAddress? { nativeID.map { SessionAddress(provider: provider, nativeID: $0, folder: folder, title: title) } }
+    /// Its part in a command to all projects, or to the Manager of one.
     @ObservationIgnored var part: Part?
+    /// This app began it, for a schedule or for a question of another project.
+    @ObservationIgnored var isByItself = false
+    /// What it works on came from this app and not from the owner's hand, so
+    /// perhaps nobody is there to keep the Mac awake.
+    @ObservationIgnored private(set) var isOnOrder = false
     /// The prompts that came from there. One that the tool does not take goes
     /// back there, and never to where the owner writes.
     @ObservationIgnored private var ordered: Set<String> = []
+    /// Who wants to know when one of them was not taken, and why. They have no
+    /// command that would hear of it.
+    @ObservationIgnored private var returns: [String: @MainActor (String?) -> Void] = [:]
     /// Whether the tool has read the last of them.
     @ObservationIgnored private(set) var hasReadOrder = false
 
-    init(center: CommandCenter, provider: AgentProvider, folder: String, start: SessionTarget.Start, settings: SessionSettings, title: String? = nil) {
-        self.center = center; self.provider = provider; self.folder = folder; self.start = start; self.settings = settings
+    init(center: CommandCenter, provider: AgentProvider, folder: String, start: SessionTarget.Start, settings: SessionSettings, title: String? = nil, manages: Managing? = nil) {
+        self.center = center; self.provider = provider; self.folder = folder; self.start = start; self.settings = settings; self.manages = manages
         shell = OwnerShell(center: center)
         hasOwnTitle = title != nil
         if case let .copy(original, _) = start { origin = original } else { origin = nil }
-        self.title = title ?? "New session"
+        self.title = title ?? (manages == nil ? "New session" : "New conversation")
+        let name = manages.map { "manager-" + $0.conversation }
         if case let .resume(native) = start {
-            madeAt = nil; nativeID = native; id = AgentSessionRecord.identifier(provider: provider, nativeID: native)
-        } else { madeAt = Date(); id = "new-" + UUID().uuidString.lowercased() }
+            madeAt = nil; nativeID = native; id = name ?? AgentSessionRecord.identifier(provider: provider, nativeID: native)
+        } else { madeAt = Date(); id = name ?? "new-" + UUID().uuidString.lowercased() }
         shell.onChange = { [weak self] in self?.show($0) }
     }
 
@@ -239,6 +282,10 @@ final class LiveSession: Identifiable {
 
     /// The ID the lists use.
     var recordID: String { AgentSessionRecord.identifier(provider: provider, nativeID: nativeID ?? id) }
+    /// The name under which its draft is kept. A conversation with the Manager
+    /// that has not begun has one by what it is about, and no other session has
+    /// one before its tool knows it.
+    var draftKey: String? { nativeID != nil ? recordID : manages.map { ManagerCenter.key($0.project) } }
     var isWorking: Bool { phase.isWorking || isSending }
     /// Whether the tool's side has not said yet what becomes of something that
     /// was sent. Once the tool works on it, the phase says so.
@@ -308,8 +355,10 @@ final class LiveSession: Identifiable {
         return nil
     }
 
+    /// Tokens so far, also of earlier runs of it here.
+    var use: SessionUse? { counted ?? (manages == nil ? center.choices.uses[recordID]?.use : managers?[self]?.use) }
     var lastAnswer: String? { timeline.lastAnswer }
-    var prompts: [String] { timeline.prompts }
+    var prompts: [String] { manages == nil ? timeline.prompts : timeline.prompts.filter { $0 != ManagerBrief.again } }
     /// Goes up when the owner sends or runs something.
     var writtenCount: Int { prompts.count + held.count + shell.runs.count }
 
@@ -319,13 +368,14 @@ final class LiveSession: Identifiable {
     func load() async {
         guard let nativeID, history != .loading, history != .loaded else { return }
         history = .loading
+        if manages != nil, reads.isEmpty { reads = (try? await managers?.folders(of: self)) ?? [] }
         do {
             let past = try await read(nativeID)
             if timeline.entries.isEmpty { timeline = past.timeline }
             else { timeline.prepend(past.timeline.entries, hasEarlier: past.timeline.hasEarlier) }
             take(past)
             history = .loaded
-            showRuns()
+            showRuns(); showLines()
         } catch { history = .failed(error.localizedDescription) }
         layOut()
     }
@@ -341,6 +391,20 @@ final class LiveSession: Identifiable {
             if shown.insert(run.id).inserted { timeline.replace(id, with: Self.entry(run)) } else { timeline.apply(.remove(id: id)) }
         }
         for run in shell.runs where run.status != .waiting && (provider == .codex || run.sharing != .told) { timeline.place(Self.entry(run)) }
+    }
+
+    /// What the app itself said in a conversation with the Manager is known only
+    /// here. Lines that are older than what was read of it come with the rest.
+    private func showLines() {
+        guard let lines = managers?[self]?.lines else { return }
+        let first = timeline.hasEarlier ? timeline.entries.first?.date : nil
+        for line in lines where first.map({ line.date >= $0 }) ?? true { timeline.place(line.entry) }
+    }
+
+    /// The app says something in a conversation with the Manager.
+    func say(_ line: ManagerConversation.Line) {
+        timeline.place(line.entry)
+        layOut()
     }
 
     private static func entry(_ run: ShellRun) -> TimelineEntry { TimelineEntry(id: run.id, date: run.startedAt ?? run.endedAt, content: .shell(run)) }
@@ -364,6 +428,12 @@ final class LiveSession: Identifiable {
     }
 
     private func read(_ nativeID: String) async throws -> SessionHistory {
+        var past = try await readStore(nativeID)
+        past.timeline = divided(past.timeline)
+        return past
+    }
+
+    private func readStore(_ nativeID: String) async throws -> SessionHistory {
         switch provider {
         case .claude:
             guard let file = ClaudeTranscript.file(sessionID: nativeID, home: center.claudeHome) else {
@@ -404,8 +474,9 @@ final class LiveSession: Identifiable {
                 guard let cursor else { return }
                 let part = try await center.hub().history(of: nativeID, before: cursor)
                 self.cursor = part.cursor
-                timeline.prepend(part.history.timeline.entries, hasEarlier: part.cursor != nil)
+                timeline.prepend(divided(part.history.timeline).entries, hasEarlier: part.cursor != nil)
             }
+            showLines()
         } catch { problem = "The earlier part could not be read. " + error.localizedDescription }
     }
 
@@ -421,7 +492,7 @@ final class LiveSession: Identifiable {
         guard let past = try? await read(nativeID), !isWorking, past.timeline != timeline, past.timeline != stored else { return false }
         stored = past.timeline
         timeline = past.timeline; plan = past.plan
-        showRuns()
+        showRuns(); showLines()
         context = past.context ?? context; toolModel = past.model ?? toolModel
         layOut()
         changeCount += 1
@@ -437,7 +508,8 @@ final class LiveSession: Identifiable {
 
     /// The newest prompt the tool has read.
     var lastPromptID: String? {
-        rows.last { if case let .prompt(prompt) = $0.content { prompt.delivery == .sent } else { false } }?.id
+        let own = Set((managers?[self]?.lines ?? []).filter { $0.kind == .owner }.map(\.id))
+        return rows.last { row in if case let .prompt(prompt) = row.content { prompt.delivery == .sent && !own.contains(row.id) } else { false } }?.id
     }
 
     /// What went along with a prompt: the tool has it only together with that.
@@ -475,7 +547,7 @@ final class LiveSession: Identifiable {
         guard !isPrepared, !isClosed, center.isOn else { return }
         isPrepared = true
         enqueue { session in
-            guard await session.center.trust(of: session.folder) != nil else { session.isPrepared = false; return }
+            if session.manages == nil, await session.center.trust(of: session.folder) == nil { session.isPrepared = false; return }
             do { try await session.connect().prepare() } catch {
                 // Without a sign-in there is no use in trying at every key.
                 if case AgentRuntimeError.signedOut = error { session.center.foundSignedOut(session.provider) }
@@ -495,7 +567,8 @@ final class LiveSession: Identifiable {
     private func sendPrompt(_ timing: SessionPrompt.Timing = .next) {
         guard center.isOn else { problem = isOff; return }
         if draft.pictures.isEmpty, SignIn.isCommand(draft.text) { draft.text = ""; return center.openSignIn(provider) }
-        center.typed(draft.text, in: folder)
+        if draft.pictures.isEmpty, managers?.starts(draft.text, in: self) == true { draft.text = ""; return }
+        center.typed(draft.text, in: place)
         takeOver()
         send(draft.take(timing))
     }
@@ -508,24 +581,41 @@ final class LiveSession: Identifiable {
         guard !prompt.text.isEmpty || !pictures.isEmpty, !isClosed else { return }
         guard center.isOn else { problem = isOff; draft.putBack([prompt]); return }
         if pictures.isEmpty, SignIn.isCommand(prompt.text) { return center.openSignIn(provider) }
-        center.typed(prompt.text, in: folder)
+        if pictures.isEmpty, managers?.starts(prompt.text, in: self) == true { return }
+        center.typed(prompt.text, in: place)
         takeOver()
         send(prompt, beside: other)
     }
 
+    /// Sends what the owner wrote to the Manager in another place of the app.
+    func give(_ prompt: SessionPrompt) {
+        guard !isClosed else { return }
+        takeOver()
+        send(prompt)
+    }
+
+    /// Where the owner's words are remembered for the up arrow. Those for the
+    /// Manager stand with the project they are about.
+    private var place: String { manages == nil ? folder : managers?.place(of: self) ?? "" }
+
     /// The owner says how it goes on, also where a command to all projects had
     /// the next word.
     private func takeOver() {
-        resting = nil; asking = nil
+        resting = nil; asking = nil; isOnOrder = false
         if part != nil { center.fleet?.ownerWrote(self) }
+        center.pulls?.ownerWrote(self)
+        center.routines?.forget(self)
     }
 
-    /// Sends what a command to all projects has for this session.
-    func order(_ text: String, _ pictures: [Draft.Picture] = []) {
-        guard !isClosed else { return }
+    /// Sends what this app has for the session and the owner has not typed: what
+    /// a command to all projects says, or what failed in its pull request.
+    /// `onReturn` hears where the tool did not take it.
+    func order(_ text: String, _ pictures: [Draft.Picture] = [], onReturn: (@MainActor (String?) -> Void)? = nil) {
+        guard !isClosed else { onReturn?("It was closed."); return }
         let prompt = SessionPrompt(text: text, pictures: pictures.map(\.prompt))
-        resting = nil; asking = nil; hasReadOrder = false
+        resting = nil; asking = nil; hasReadOrder = false; isOnOrder = true
         ordered.insert(prompt.id)
+        returns[prompt.id] = onReturn
         send(prompt)
     }
 
@@ -653,7 +743,8 @@ final class LiveSession: Identifiable {
     private func mayWork() async -> Bool {
         // A command to all projects does not ask a hundred times. Where nobody
         // has said that they trust the folder, its own settings stay off.
-        guard part == nil, await center.trust(of: folder) == nil else { return true }
+        // The Manager works in a folder of this app.
+        guard part == nil, manages == nil, await center.trust(of: folder) == nil else { return true }
         let sent = pending.map { Held(prompt: $0, runs: Set($0.runs.map(\.id))) } + held, text = draft.text, pictures = draft.pictures
         asksTrust = true
         returnPending()
@@ -662,6 +753,8 @@ final class LiveSession: Identifiable {
     }
 
     private func isPending(_ id: String) -> Bool { pending.contains { $0.id == id } }
+    /// Whether the tool has not read it yet.
+    func isUnread(_ id: String) -> Bool { isPending(id) || isHeld(id) || unconfirmed[id] != nil }
     /// Whether it waits for a command, or for a prompt that does.
     func isHeld(_ id: String) -> Bool { held.contains { $0.prompt.id == id } }
 
@@ -742,9 +835,15 @@ final class LiveSession: Identifiable {
 
     /// What was not sent after all is where it was written again.
     private func putBack(_ prompts: [SessionPrompt], because reason: String? = nil) {
+        // What the owner wrote to the Manager in another place goes back there.
+        let prompts = managers?.returned(self, prompts, reason) ?? prompts
         draft.putBack(prompts.filter { !ordered.contains($0.id) })
         takeBack(prompts.flatMap(\.runs))
-        if let last = prompts.last(where: { ordered.contains($0.id) }) { center.fleet?.returned(self, last.text, reason) }
+        var last: SessionPrompt?
+        for prompt in prompts where ordered.contains(prompt.id) {
+            if let hear = returns.removeValue(forKey: prompt.id) { hear(reason) } else { last = prompt }
+        }
+        if let last { center.fleet?.returned(self, last.text, reason) }
     }
 
     /// Codex keeps what it was told of, also without the prompt.
@@ -762,8 +861,11 @@ final class LiveSession: Identifiable {
             catch { return refuse(through: id, error.localizedDescription) }
             // The owner may have taken it back meanwhile.
             while isPending(id) {
+                let next = pending[0], facts = try await facts(for: next, connection)
+                guard pending.first?.id == next.id else { continue }
                 var prompt = pending.removeFirst()
                 prompt.skills = Draft.skills(in: prompt.text, of: commands)
+                prompt.facts = facts
                 unconfirmed[prompt.id] = prompt
                 center.sent(self)
                 await connection.send(prompt)
@@ -776,6 +878,21 @@ final class LiveSession: Identifiable {
         center.changed(self)
     }
 
+    /// What the Manager is told together with the owner's words.
+    private func facts(for prompt: SessionPrompt, _ connection: any SessionConnection) async throws -> String? {
+        guard let managers, needsFacts(prompt) else { return nil }
+        isReadingFacts = true; defer { isReadingFacts = false }
+        let told = try await managers.told(with: prompt, in: self)
+        reads = told.folders
+        await connection.read(in: told.folders)
+        return told.text
+    }
+
+    /// The Manager is asked something, and not the tool itself, as by "/usage".
+    private func needsFacts(_ prompt: SessionPrompt) -> Bool {
+        prompt.text != ManagerBrief.again && SessionPrompt.listens(provider, to: prompt.text) && !commands.contains { prompt.text == $0.id || prompt.text.hasPrefix($0.id + " ") }
+    }
+
     /// The tool could not start. What was sent stays in the conversation, with
     /// the reason and the way to change it.
     private func refuse(through id: String, _ reason: String) {
@@ -786,6 +903,7 @@ final class LiveSession: Identifiable {
             unconfirmed[prompt.id] = prompt
             show(prompt, .failed(reason))
             untold(prompt.id)
+            managers?.refused(self, prompt.id, reason)
         }
         isSending = isOnItsWay
         layOut()
@@ -808,6 +926,7 @@ final class LiveSession: Identifiable {
         lacksSignIn = true; isSending = false
         for prompt in pending { show(prompt, .waiting) }
         layOut()
+        managers?.waitsForSignIn(self)
         center.changed(self)
         center.turnedDown(self)
     }
@@ -873,22 +992,34 @@ final class LiveSession: Identifiable {
 
     private func connect() async throws -> any SessionConnection {
         let path = center.executable(of: provider)
+        if manages != nil { reads = try await managers?.folders(of: self) ?? [] }
         if let connection {
-            guard path != executable, !phase.isWorking, background.isEmpty else { return connection }
+            guard path != executable, !phase.isWorking, background.isEmpty else {
+                if manages != nil { await connection.read(in: reads) }
+                return connection
+            }
             // The owner chose another executable in Settings.
             self.connection = nil
             listening?.cancel()
             await connection.close()
         }
-        let target = SessionTarget(provider: provider, folder: folder, start: start, settings: settings,
-            isTrusted: await center.trust(of: folder) == true, allowsFullAccess: center.allowsFullAccess)
-        let made = try await center.connection(to: target)
+        let made = try await center.connection(to: await target())
         guard !isClosed else { await made.close(); throw AgentRuntimeError.unavailable("This session was closed.") }
-        connection = made; executable = path
+        connection = made; executable = path; useCount = SessionUseCount()
         listening = Task { [weak self] in
             for await update in made.updates { self?.receive(update) }
         }
         return made
+    }
+
+    private func target() async -> SessionTarget {
+        if let manages {
+            return SessionTarget(provider: provider, folder: folder, start: start, settings: settings,
+                instructions: ManagerBrief.instructions(isForOne: manages.project != nil, with: provider), reading: reads)
+        }
+        let told = center.told(in: folder)
+        return SessionTarget(provider: provider, folder: folder, start: start, settings: settings,
+            isTrusted: await center.trust(of: folder) == true, allowsFullAccess: center.allowsFullAccess, instructions: told.words, folders: told.folders)
     }
 
     /// Stops what runs, the owner's own command before the tool's work. A prompt
@@ -907,6 +1038,7 @@ final class LiveSession: Identifiable {
         let rested = resting != nil
         asking = nil
         if part != nil { center.fleet?.stopped(self) }
+        center.routines?.forget(self)
         // Who stops it knows how its last turn ended.
         if rested, !isWorking { rest(nil); return center.seen(self) }
         resting = nil
@@ -963,6 +1095,15 @@ final class LiveSession: Identifiable {
         layOut()
     }
 
+    /// Takes a prompt that never arrived out of the conversation: the same words
+    /// are sent once more.
+    func forget(_ promptID: String) {
+        guard case let .prompt(prompt)? = timeline[promptID]?.content, case .failed = prompt.delivery else { return }
+        unconfirmed[promptID] = nil
+        timeline.apply(.remove(id: promptID))
+        layOut()
+    }
+
     func answer(_ request: SessionRequest, _ answer: SessionAnswer) {
         guard let connection, answering.insert(request.id).inserted else { return }
         Task {
@@ -1011,7 +1152,8 @@ final class LiveSession: Identifiable {
         let old = title
         title = name; hasOwnTitle = true
         center.changed(self)
-        guard let nativeID else { return }
+        // What a conversation with the Manager is called is known only here.
+        guard manages == nil, let nativeID else { return }
         enqueue { session in
             do {
                 if session.provider == .codex { try await session.center.hub().rename(nativeID, name) }
@@ -1083,6 +1225,7 @@ final class LiveSession: Identifiable {
         let before = (activity, waitingFor, title, nativeID, run)
         var isChanged = false
         for update in updates {
+            let update = divided(update)
             // From here on the tool's side says where a prompt belongs.
             if let id = update.newEntry?.id, echoes.contains(id) { timeline.putLast(echoes); echoes.remove(id) }
             if timeline.apply(update) {
@@ -1108,20 +1251,24 @@ final class LiveSession: Identifiable {
             case let .plan(items): plan = items
             case let .background(tasks): if background != tasks { background = tasks }
             case let .identity(native): identify(native)
-            case let .title(name): title = AgentSessionRecord.displayTitle(name, fallback: title); hasOwnTitle = true
+            // The Manager's tool sees the facts first, and would name it after them.
+            case let .title(name): if manages == nil { title = AgentSessionRecord.displayTitle(name, fallback: title); hasOwnTitle = true }
             case let .model(name): toolModel = name
             case let .effort(name): toolEffort = name
             case let .level(level): if settings.level != level { settings.level = level }
-            case let .commands(list): commands = list
+            // The rest of what a tool can do has no use there.
+            case let .commands(list): commands = manages == nil ? list : list.filter { ["compact", "context", "usage"].contains($0.name) }
             case let .models(list): center.offered(list, by: provider)
             case let .context(use): context = use
+            case let .used(report): counted = useCount.add(report, to: use ?? SessionUse(), isCopy: origin != nil)
             case let .limits(list): center.limited(list, provider)
             case let .returned(prompts):
                 // It leaves the conversation and stands in the line in the same
                 // moment, whoever looks.
                 for prompt in prompts { unconfirmed[prompt.id] = nil; withdrawing.remove(prompt.id) }
                 isChanged = true
-                putBack(prompts, because: "\(provider.displayName) did not take it.")
+                // The Manager gives one back only where the owner wanted it so.
+                putBack(prompts, because: manages == nil ? "\(provider.displayName) did not take it." : nil)
             case let .signedOut(prompts):
                 for prompt in prompts { unconfirmed[prompt.id] = nil }
                 isChanged = true
@@ -1129,6 +1276,7 @@ final class LiveSession: Identifiable {
                 // for is where it was written, for the owner to send again.
                 let back = unanswered + prompts
                 heardBefore = []
+                managers?.waitsForSignIn(self)
                 putBack(back)
                 // Such a command waits for all of its sessions at once.
                 let isOrdered = part != nil && back.allSatisfy { ordered.contains($0.id) }
@@ -1151,12 +1299,16 @@ final class LiveSession: Identifiable {
             timeline.putLast(echoes)
             layOut()
         }
+        if !phase.isWorking, planSize != nil { planSize = nil }
+        if !phase.isWorking, let counted { center.count(counted, of: self) }
         // Now it is known what follows, before the lists say how it ended.
         if let end = ended, !phase.isWorking {
             ended = nil
             if pending.isEmpty, !isOnItsWay { center.finished(self, end) }
             if part != nil { center.fleet?.ended(self, end) }
         }
+        let over = turns; turns = []
+        for turn in over { managers?.ended(self, Turn(end: turn.end, heard: turn.heard, answer: answer(before: turn.id))) }
         if before != (activity, waitingFor, title, nativeID, run) { center.changed(self) }
         if isUnsent { seen() }
     }
@@ -1169,9 +1321,11 @@ final class LiveSession: Identifiable {
             if prompt.delivery == .sent, ordered.contains(entry.id), !hasReadOrder { hasReadOrder = true; center.fleet?.arrived(self) }
             if case let .failed(reason) = prompt.delivery {
                 if ordered.contains(entry.id), let given = unconfirmed.removeValue(forKey: entry.id) { giveBack(given, reason) } else { untold(entry.id) }
+                managers?.refused(self, entry.id, reason)
             }
         case let .turnEnd(end):
-            heardBefore = heard; heard = []
+            if manages != nil { turns.append((entry.id, end, heard)) }
+            heardBefore = heard; heard = []; returns = [:]
             result = Result(outcome: end.outcome, date: entry.date ?? Date())
             ended = end
             changeCount += 1
@@ -1179,6 +1333,60 @@ final class LiveSession: Identifiable {
         case let .step(step): if step.kind == .edit, step.status == .succeeded { changeCount += 1 }
         default: break
         }
+    }
+
+    // MARK: What the Manager writes
+
+    /// What the owner reads of it is without the plan: that is for the app. And
+    /// files in the projects have short names, because it looks into many.
+    private func divided(_ update: SessionUpdate) -> SessionUpdate {
+        guard manages != nil else { return update }
+        switch update {
+        case let .entry(entry):
+            if case let .answer(text) = entry.content { grows(entry.isStreaming ? ManagerAnswer(text, isStreaming: true).planned : nil) }
+            return .entry(divided(entry))
+        case let .text(id, text):
+            guard let before = written[id], var entry = timeline[id] else { return update }
+            let all = before + text, answer = ManagerAnswer(all, isStreaming: true)
+            written[id] = all
+            entry.content = .answer(answer.shown)
+            grows(answer.planned)
+            return .entry(entry)
+        default: return update
+        }
+    }
+
+    private func grows(_ size: Int?) { if planSize != size { planSize = size } }
+
+    private func divided(_ past: SessionTimeline) -> SessionTimeline {
+        manages == nil ? past : SessionTimeline(past.entries.map(divided), hasEarlier: past.hasEarlier)
+    }
+
+    private func divided(_ entry: TimelineEntry) -> TimelineEntry {
+        var entry = entry
+        switch entry.content {
+        case let .answer(text):
+            written[entry.id] = text
+            entry.content = .answer(ManagerAnswer(text, isStreaming: entry.isStreaming).shown)
+        case var .step(step):
+            step.subject = ManagerCenter.short(step, in: reads)
+            entry.content = .step(step)
+        default: break
+        }
+        return entry
+    }
+
+    /// The last words of the turn that ended there, and the last plan in it.
+    private func answer(before id: String) -> ManagerAnswer {
+        var shown: String?, plan: String?
+        for entry in timeline.before(id).entries.reversed() {
+            if case .turnEnd = entry.content { break }
+            guard case let .answer(text) = entry.content else { continue }
+            let whole = ManagerAnswer(written[entry.id] ?? text)
+            plan = plan ?? whole.plan
+            if shown == nil, !whole.shown.isEmpty { shown = whole.shown }
+        }
+        return ManagerAnswer(shown: shown ?? "", plan: plan)
     }
 
     private func identify(_ native: String) {
@@ -1190,7 +1398,15 @@ final class LiveSession: Identifiable {
     }
 
     private func layOut() {
-        let next = layout.rows(of: &timeline)
+        var next = layout.rows(of: &timeline)
+        if manages != nil {
+            // The app asked this, and not the owner.
+            next.waiting.removeAll { if case let .prompt(prompt) = $0.content { prompt.text == ManagerBrief.again } else { false } }
+            for index in next.rows.indices {
+                guard case let .prompt(prompt) = next.rows[index].content, prompt.text == ManagerBrief.again else { continue }
+                next.rows[index].content = .notice(TimelineNotice("The plan could not be read, so the Manager was asked once to write it again."))
+            }
+        }
         if rows != next.rows { rows = next.rows }
         let step = runningStep
         if currentStep != step { currentStep = step }

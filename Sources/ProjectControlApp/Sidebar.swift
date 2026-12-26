@@ -49,7 +49,7 @@ struct Sidebar: View {
                     }
             }
             Divider()
-            SidebarFoot(model: model, showsManager: workspace.engineAccessEnabled, attention: model.ownerAttentionItems.count)
+            SidebarFoot(model: model, attention: model.ownerAttentionItems.count)
         }
         .navigationSplitViewColumnWidth(min: 220, ideal: 268, max: 420)
     }
@@ -84,6 +84,9 @@ struct Sidebar: View {
             Label { Text("Home") } icon: { Image(systemName: PortfolioSection.home.systemImage).foregroundStyle(.secondary) }
                 .accessibilityIdentifier("project-control.nav.home")
                 .tag(SidebarItem.page(.home)).id(SidebarItem.page(.home))
+            ManagerRow(managers: model.fleet.managers)
+                .accessibilityIdentifier("project-control.nav.manager")
+                .tag(SidebarItem.page(.manager)).id(SidebarItem.page(.manager))
             if !list.waiting.isEmpty {
                 Section { ForEach(list.waiting) { row($0, list, current) } } header: { Text("Needs you").foregroundStyle(.secondary) }
             }
@@ -104,7 +107,7 @@ struct Sidebar: View {
     private func row(_ row: ProjectList.Row, _ list: ProjectList, _ current: SidebarItem) -> some View {
         let name = row.item.map { workspace.title(for: $0.id) } ?? row.name
         let folder = row.item.map { ProjectFolders.main($0, model) } ?? row.folder
-        return ProjectRow(row: row, name: name, isPinned: row.item.map { center.choices.pinnedProjects.contains($0.id.rawValue) } ?? false,
+        return ProjectRow(row: row, name: name, isPinned: row.item.map { center.choices.pinnedProjects.contains($0.id.rawValue) } ?? false, isPaused: row.item.map { center.isPaused($0.id) } ?? false,
             openID: model.openRecordID, open: sessions.open, start: folder.map { folder in { model.newSession(in: folder) } },
             again: row.id == current ? { model.goAgain(to: row.id, in: list) } : nil)
             .tag(row.id).id(row.id)
@@ -161,11 +164,38 @@ struct Sidebar: View {
     }
 }
 
+/// The Manager of all projects, and how it stands.
+private struct ManagerRow: View {
+    let managers: ManagerCenter
+    var body: some View {
+        let sign = managers.sign
+        HStack(spacing: 6) {
+            Label { Text("Manager") } icon: { Image(systemName: PortfolioSection.manager.systemImage).foregroundStyle(.secondary) }
+            Spacer(minLength: 2)
+            if let sign { SessionSign(activity: sign, size: 12).accessibilityHidden(true) }
+        }
+        .help("Looks into all of your projects, answers, and gives the work to sessions (Command-\(PortfolioSection.key(.manager)))")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Manager" + (sign.map { ", " + Self.words($0) } ?? ""))
+    }
+
+    static func words(_ sign: AgentSessionActivity) -> String {
+        switch sign {
+        case .needsAnswer: "needs you"
+        case .working: "works"
+        case .failed: "a command failed"
+        case .finished: "has answered"
+        case .past: "quiet"
+        }
+    }
+}
+
 /// One project: its name, and below it the tasks that wait or run there.
 private struct ProjectRow: View {
     let row: ProjectList.Row
     let name: String
     let isPinned: Bool
+    let isPaused: Bool
     /// The session on screen, by the ID the lists use.
     let openID: String?
     let open: (AgentSessionRecord) -> Void
@@ -188,6 +218,7 @@ private struct ProjectRow: View {
                 HStack(spacing: 5) {
                     Text(name).fontWeight(row.tasks.isEmpty ? .regular : .semibold).lineLimit(1).allowsHitTesting(false)
                     if isPinned { Image(systemName: "pin.fill").font(.system(size: 8)).foregroundStyle(.tertiary).allowsHitTesting(false).accessibilityHidden(true) }
+                    if isPaused { Image(systemName: "pause.circle").font(.system(size: 10)).foregroundStyle(.secondary).allowsHitTesting(false).help("You have paused this project").accessibilityHidden(true) }
                     Spacer(minLength: 2)
                     if isHovered, let start {
                         Button(action: start) { Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).frame(width: 20, height: 16).contentShape(Rectangle()) }
@@ -210,7 +241,7 @@ private struct ProjectRow: View {
         .onHover { isHovered = $0 }
         .help(help)
         .accessibilityElement(children: row.tasks.count > 1 ? .contain : .ignore)
-        .accessibilityLabel(row.spoken(as: name))
+        .accessibilityLabel(row.spoken(as: name) + (isPaused ? ", paused" : ""))
         .accessibilityAction { again?() }
         .accessibilityAction(named: "New session") { start?() }
     }
@@ -280,11 +311,10 @@ private struct RowTime: View {
 /// room, and as signs in a narrow sidebar.
 private struct SidebarFoot: View {
     @ObservedObject var model: PortfolioModel
-    let showsManager: Bool
     /// Records that wait for a decision.
     let attention: Int
 
-    private var pages: [PortfolioSection] { model.pages.filter { [.work, .usage].contains($0) || $0 == .manager && showsManager } }
+    private var pages: [PortfolioSection] { model.pages.filter { [.work, .usage].contains($0) } }
     private var open: PortfolioSection? { model.openSessionID == nil ? model.selection : nil }
 
     var body: some View {

@@ -23,6 +23,10 @@ concurrency:
 
 jobs:
   soak:
+    # As in ci.yml, a private repository runs this only when started by hand or when
+    # CI_IN_PRIVATE is "true". A scheduled run has no webhook payload of its own, so the
+    # repository has to be known and not private: if it is missing, the job is skipped.
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.repository && !github.event.repository.private) || vars.CI_IN_PRIVATE == 'true' }}
     runs-on: macos-26
     timeout-minutes: 120
     steps:

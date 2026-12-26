@@ -13,8 +13,8 @@ cleanup() {
 trap cleanup EXIT INT TERM
 mkdir -m 700 "$audit/fixtures"
 mkdir -m 700 "$audit/fixtures/codex" "$audit/fixtures/claude"
-# Both tools are played by stand-ins: one lists sessions and answers the
-# Manager, one holds live sessions, and one plays the clouds of both.
+# Both tools are played by stand-ins: one lists sessions and proposes plans, one
+# holds live sessions, the Manager's among them, and one plays the clouds of both.
 for engine in coding-engine.py live-engine.py cloud-engine.py; do
     cp "$project_root/Tests/RuntimeFixtures/$engine" "$audit/fixtures/$engine"
     chmod 700 "$audit/fixtures/$engine"

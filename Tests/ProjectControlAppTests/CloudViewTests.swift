@@ -66,39 +66,4 @@ struct CloudViewTests {
         try draw("home", PortfolioRootView(model: model), size: CGSize(width: 1_180, height: 760))
         await rig.close()
     }
-
-    /// Every view has to show something, and dark is not light.
-    private func draw(_ name: String, _ view: some View, size: CGSize = CGSize(width: 900, height: 700)) throws {
-        var pictures: [Data] = []
-        for look in [NSAppearance.Name.aqua, .darkAqua] {
-            let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: 40_000, y: 40_000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false; window.alphaValue = 0; window.ignoresMouseEvents = true; window.collectionBehavior = [.transient, .ignoresCycle]
-            window.appearance = NSAppearance(named: look)
-            window.contentViewController = NSHostingController(rootView: view.frame(width: size.width, height: size.height).background(Palette.canvas))
-            window.setContentSize(size); window.setFrameOrigin(CGPoint(x: 40_000, y: 40_000)); window.orderFrontRegardless()
-            defer { window.orderOut(nil); window.contentViewController = nil; window.close() }
-            for _ in 0..<6 { RunLoop.main.run(until: Date().addingTimeInterval(0.03)) }
-            let content = try #require(window.contentView), picture = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
-            content.cacheDisplay(in: content.bounds, to: picture)
-            #expect(colours(in: picture) > 12, "\(name) shows nothing")
-            let data = try #require(picture.representation(using: .png, properties: [:]))
-            pictures.append(data)
-            // For whoever wants to look at them.
-            if let folder = ProcessInfo.processInfo.environment["PROJECT_CONTROL_PICTURES"] {
-                try data.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name)-\(look == .aqua ? "light" : "dark").png"))
-            }
-        }
-        #expect(pictures[0] != pictures[1])
-    }
-
-    private func colours(in picture: NSBitmapImageRep) -> Int {
-        var found: Set<Int> = []
-        for y in stride(from: 0, to: picture.pixelsHigh, by: 5) {
-            for x in stride(from: 0, to: picture.pixelsWide, by: 5) {
-                guard let colour = picture.colorAt(x: x, y: y) else { continue }
-                found.insert(Int(colour.redComponent * 31) << 10 | Int(colour.greenComponent * 31) << 5 | Int(colour.blueComponent * 31))
-            }
-        }
-        return found.count
-    }
 }

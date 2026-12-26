@@ -1,11 +1,22 @@
 import Foundation
 
+/// What one session does for a command: the part of a project, or one of several
+/// pieces of it that can be worked on at the same time.
+public struct WorkPiece: Hashable, Sendable {
+    public let project: ProjectID
+    /// From 1 on.
+    public let number: Int
+    public init(_ project: ProjectID, _ number: Int = 1) { self.project = project; self.number = number }
+}
+
 /// How the Manager divides a command: what it says to the owner, what every
 /// chosen project is told, and which projects it leaves out and why. Nothing of
 /// it happens before it is started.
 public struct FleetPlan: Equatable, Sendable {
     public struct Work: Equatable, Identifiable, Sendable {
         public var project: ProjectID
+        /// Which piece of the project's part it is.
+        public var number: Int
         public var name: String
         public var folder: String
         /// What is to be done there, in a few words.
@@ -16,10 +27,10 @@ public struct FleetPlan: Equatable, Sendable {
         public var tool: AgentProvider?
         /// The session to go on with, instead of a new one.
         public var session: AgentSessionRecord?
-        public var id: ProjectID { project }
+        public var id: WorkPiece { WorkPiece(project, number) }
 
-        public init(project: ProjectID, name: String, folder: String, title: String, detail: String = "", tool: AgentProvider? = nil, session: AgentSessionRecord? = nil) {
-            self.project = project; self.name = name; self.folder = folder; self.title = title; self.detail = detail
+        public init(project: ProjectID, number: Int = 1, name: String, folder: String, title: String, detail: String = "", tool: AgentProvider? = nil, session: AgentSessionRecord? = nil) {
+            self.project = project; self.number = number; self.name = name; self.folder = folder; self.title = title; self.detail = detail
             self.tool = tool; self.session = session
         }
     }
@@ -34,42 +45,61 @@ public struct FleetPlan: Equatable, Sendable {
 
     /// In the owner's own words.
     public var command: String
+    /// The project they gave it to. Nil: all of them.
+    public var project: ProjectID?
     public var answer: String
     public var instruction: String
     public var work: [Work]
     public var stop: [AgentSessionRecord]
     public var left: [Left]
     /// Where the owner said that it should run. Nil: they said nothing of it.
-    public var isInCloud: Bool?
+    public var place: WorkPlace?
 
-    public init(command: String, answer: String, instruction: String = "", work: [Work] = [], stop: [AgentSessionRecord] = [], left: [Left] = [], isInCloud: Bool? = nil) {
-        self.command = command; self.answer = answer; self.instruction = instruction; self.work = work; self.stop = stop; self.left = left; self.isInCloud = isInCloud
+    public init(command: String, project: ProjectID? = nil, answer: String, instruction: String = "", work: [Work] = [], stop: [AgentSessionRecord] = [], left: [Left] = [], place: WorkPlace? = nil) {
+        self.command = command; self.project = project; self.answer = answer; self.instruction = instruction; self.work = work; self.stop = stop; self.left = left; self.place = place
     }
+
+    /// So many sessions one project gets at most.
+    public static let maximumPieces = 12
 
     /// The owner only asked something.
     public var isAnswer: Bool { work.isEmpty && stop.isEmpty }
 
+    static let unreadable = AgentRuntimeError.protocolFailure("The Manager answered in a form that cannot be used. Send the command once more.")
+
+    /// Reads what the Manager wrote in its conversation. Without a block it is
+    /// an answer, and nothing is to be done.
+    public init(_ answer: ManagerAnswer, command: String, brief: FleetBrief) throws {
+        if let value = try answer.value() { self = try FleetPlan(value, command: command, brief: brief); return }
+        self.init(command: command, project: brief.isForOne ? brief.order.first.flatMap { brief.projects[$0]?.today.id } : nil, answer: Self.text(answer.shown, 4_000))
+    }
+
     /// Reads the Manager's answer. It may be wrong in parts: a project or a
-    /// session that is not in the brief is dropped, and a project it says
-    /// nothing about is listed as left out. Words that hide something are
-    /// written out, because the owner decides by them.
+    /// session that is not in the brief is dropped, and so is a piece that is
+    /// there already. A project it says nothing about is listed as left out.
+    /// Words that hide something are written out, because the owner decides by
+    /// them.
     public init(_ value: RuntimeJSON, command: String, brief: FleetBrief) throws {
-        guard let rows = value["work"].arrayValue, let said = value["answer"].stringValue else {
-            throw AgentRuntimeError.protocolFailure("The Manager answered in a form that cannot be used. Send the command once more.")
-        }
+        guard let rows = value["work"].arrayValue, let said = value["answer"].stringValue else { throw Self.unreadable }
         self.command = command
+        project = brief.isForOne ? brief.order.first.flatMap { brief.projects[$0]?.today.id } : nil
         answer = Self.text(said, 4_000)
         instruction = Self.text(value["instruction"].stringValue, 6_000)
-        isInCloud = switch value["where"].stringValue { case "cloud": true; case "mac": false; default: nil }
-        var taken = Set<ProjectID>()
+        place = switch value["where"].stringValue { case "cloud": .cloud; case "branches": .copy; case "mac": .folder; default: nil }
+        var taken = Set<ProjectID>(), pieces: [ProjectID: [Work]] = [:]
         work = rows.compactMap { row in
-            guard let project = row["project"].stringValue.flatMap({ brief.projects[$0] }), taken.insert(project.today.id).inserted else { return nil }
-            let known = row["session"].stringValue.flatMap { brief.sessions[$0] }
-            let session = known?.project == project.today.id ? known?.record : nil
+            guard let project = row["project"].stringValue.flatMap({ brief.projects[$0] }) else { return nil }
+            let known = row["session"].stringValue.flatMap { brief.sessions[$0] }, before = pieces[project.today.id] ?? []
+            // One session takes one piece.
+            let session = known?.project == project.today.id && !before.contains { $0.session?.id == known?.record.id } ? known?.record : nil
             let title = Self.title(row["title"].stringValue)
-            return Work(project: project.today.id, name: project.name, folder: project.folder, title: title.isEmpty ? Self.title(command) : title,
+            let work = Work(project: project.today.id, number: before.count + 1, name: project.name, folder: project.folder, title: title.isEmpty ? Self.title(command) : title,
                 detail: Self.text(row["detail"].stringValue, 3_000),
                 tool: session?.provider ?? row["tool"].stringValue.flatMap(AgentProvider.init(rawValue:)), session: session)
+            guard before.count < Self.maximumPieces, !before.contains(where: { $0.title.caseInsensitiveCompare(work.title) == .orderedSame }) else { return nil }
+            taken.insert(project.today.id)
+            pieces[project.today.id, default: []].append(work)
+            return work
         }
         var stopped = Set<String>()
         stop = (value["stop"].arrayValue ?? []).compactMap { $0.stringValue.flatMap { brief.sessions[$0]?.record } }
@@ -78,7 +108,7 @@ public struct FleetPlan: Equatable, Sendable {
             guard let project = row["project"].stringValue.flatMap({ brief.projects[$0] }), taken.insert(project.today.id).inserted else { return nil }
             return Left(project: project.today.id, name: project.name, reason: FleetBrief.line(row["reason"].stringValue ?? "", 300))
         }
-        guard !work.isEmpty else { return }
+        guard !work.isEmpty, !brief.isForOne else { return }
         left += brief.order.compactMap { brief.projects[$0] }.filter { !taken.contains($0.today.id) }
             .map { Left(project: $0.today.id, name: $0.name, reason: "The Manager said nothing about it.") }
     }
@@ -103,25 +133,29 @@ public struct FleetPlan: Equatable, Sendable {
 
     // MARK: What a session is told
 
-    private static let commandLine = "My command to all my projects: “"
+    private static let commandLines = (all: "My command to all my projects: “", one: "My command for this project: “")
     /// Whether a prompt was written here. Its first lines say what it is about,
     /// and the rest is the same in every project.
     public static func wrote(_ prompt: String) -> Bool {
-        prompt.split(separator: "\n", maxSplits: 2).dropFirst().first?.hasPrefix(commandLine) == true
+        prompt.split(separator: "\n", maxSplits: 2).dropFirst().first.map { $0.hasPrefix(commandLines.all) || $0.hasPrefix(commandLines.one) } ?? false
     }
+    /// The other pieces of a project's part.
+    public func others(than work: Work) -> [Work] { self.work.filter { $0.project == work.project && $0.number != work.number } }
 
     /// The whole first prompt of one project's session: the owner's own words,
     /// what the Manager made of them, and the rules that always hold. In the
     /// cloud others are added: there its commits say how far it is.
     public func prompt(for work: Work, inCloud: Bool = false) -> String {
-        """
+        let others = others(than: work).map { "\n- " + $0.title }.joined()
+        let meaning = "\nWhat it means" + (project == nil ? " for each project" : "") + ", as the Manager of Project Control understood it:\n\(instruction)\n"
+        return """
         \(work.title)
 
-        \(Self.commandLine)\(command)”
-        \(instruction.isEmpty ? "" : "\nWhat it means for each project, as the Manager of Project Control understood it:\n\(instruction)\n")\(work.detail.isEmpty ? "" : "\nAbout this project:\n\(work.detail)\n")
+        \(project == nil ? Self.commandLines.all : Self.commandLines.one)\(command)”
+        \(instruction.isEmpty ? "" : meaning)\(work.detail.isEmpty ? "" : "\nAbout \(project == nil && others.isEmpty ? "this project" : "your piece of it"):\n\(work.detail)\n")\(others.isEmpty ? "" : "\nOther sessions do the rest of it in this project. Leave that to them:\(others)\n")
         How to work:
         - Work only in this \(inCloud ? "repository" : "folder") and only on this. Read the project's own notes, its open tasks, and its last commits first.
-        - See whether my command is meant for this project at all, and what of it is done already. If nothing is left to do, change nothing and say so.
+        - See \(project == nil ? "whether my command is meant for this project at all, and " : "")what of it is done already. If nothing is left to do, change nothing and say so.
         - Then go on until all of it is done. Decide small questions yourself and tell me what you decided. Check your work with what the project has for that.
         - What reaches beyond this \(inCloud ? "repository is for me to decide: do not send or buy anything" : "folder is for me to decide: do not push, publish, deploy, send, or buy anything"), and delete nothing that cannot be brought back, unless my command says so. Prepare it and tell me what is left.\(inCloud ? "" : "\n\n" + WorkReport.rule)
         """

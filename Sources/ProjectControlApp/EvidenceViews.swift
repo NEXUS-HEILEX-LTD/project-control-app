@@ -262,14 +262,23 @@ struct ProjectDetailView: View {
         if let project = model.projects.first(where: { $0.id == projectID }) {
             VStack(spacing: 0) {
                 ProjectTabs(model: model, place: .project(projectID))
-                FootLayout {
-                    Group { if model.showsEvidence { ProjectEvidence(model: model, project: project) } else { ProjectPage(model: model, project: project) } }
-                    Group { if model.center.isOn { PromptLine(model: model, project: projectID) } else { Color.clear.frame(height: 0) } }
+                // The Manager has a line of its own at the foot.
+                if model.projectPart == .manager { ManagerPage(model: model, project: projectID) } else {
+                    FootLayout {
+                        Group {
+                            switch model.projectPart {
+                            case .overview, .manager: ProjectPage(model: model, project: project)
+                            case .setup: ProjectSetup(model: model, project: projectID)
+                            case .evidence: ProjectEvidence(model: model, project: project)
+                            }
+                        }
+                        Group { if model.center.isOn { PromptLine(model: model, project: projectID) } else { Color.clear.frame(height: 0) } }
+                    }
                 }
             }
             .background(Palette.canvas)
             .toolbar {
-                PageTools(model: model) { Button("New task…") { model.writeTask(in: projectID) }.disabled(!model.workspace.isReady) }
+                if model.projectPart != .manager { PageTools(model: model) { Button("New task…") { model.writeTask(in: projectID) }.disabled(!model.workspace.isReady) } }
                 ToolbarItem(placement: .primaryAction) {
                     Menu { if let item = sessions.today.projects.first(where: { $0.id == projectID }) { ProjectMenu(item: item, model: model, isOpen: true) } } label: { Label("Project", systemImage: "ellipsis") }
                         .menuIndicator(.hidden).help("What you can do with this project").accessibilityIdentifier("project-control.project.more")

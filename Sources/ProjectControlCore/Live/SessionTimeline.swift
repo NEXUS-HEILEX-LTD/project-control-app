@@ -223,6 +223,7 @@ public enum SessionUpdate: Equatable, Sendable {
     case commands([SessionCommand])
     case models([SessionModelChoice])
     case context(SessionContextUse)
+    case used(SessionUseReport)
     case limits([AgentPlanLimit])
     /// The tool has not read these and will not. They leave the conversation and
     /// go back to the owner, and nothing sends them again.

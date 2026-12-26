@@ -43,6 +43,11 @@ missing, skipped, timed-out, partial, or stale result is a release blocker.
   and stopped as far as the tool allows, and comes home as a branch: every point of the list
   under "Not proven yet" in [CLOUD_SESSIONS.md](CLOUD_SESSIONS.md). One command to several
   projects does the same.
+- [ ] On the owner's Mac, two sessions work on one project at the same time, each on a branch of
+  its own, and their work goes in, once with a conflict that a session solves. In a repository
+  made for trying it, a real pull request is opened, a check fails and is repaired by itself, a
+  stranger's remark waits for a click, and the pull request is merged. A scheduled prompt runs
+  at its time, and a question goes from one project to another and back.
 - [ ] `Scripts/smoke-mcp.sh` proves the bundled helper initializes and exposes
   exactly four tools marked read-only and non-destructive.
 - [ ] `Scripts/collect-support-diagnostics.sh` produces only the reviewed

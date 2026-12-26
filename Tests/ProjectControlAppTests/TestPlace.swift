@@ -1,7 +1,46 @@
+import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import ProjectControlApp
 @testable import ProjectControlCore
+
+/// Draws a view off the screen, in light and dark. It has to show something, and
+/// dark is not light.
+@MainActor
+func draw(_ name: String, _ view: some View, size: CGSize = CGSize(width: 900, height: 700)) throws {
+    var pictures: [Data] = []
+    for look in [NSAppearance.Name.aqua, .darkAqua] {
+        let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: 40_000, y: 40_000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.alphaValue = 0; window.ignoresMouseEvents = true; window.collectionBehavior = [.transient, .ignoresCycle]
+        window.appearance = NSAppearance(named: look)
+        window.contentViewController = NSHostingController(rootView: view.frame(width: size.width, height: size.height).background(Palette.canvas))
+        window.setContentSize(size); window.setFrameOrigin(CGPoint(x: 40_000, y: 40_000)); window.orderFrontRegardless()
+        defer { window.orderOut(nil); window.contentViewController = nil; window.close() }
+        for _ in 0..<6 { RunLoop.main.run(until: Date().addingTimeInterval(0.03)) }
+        let content = try #require(window.contentView), picture = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+        content.cacheDisplay(in: content.bounds, to: picture)
+        #expect(colours(in: picture) > 12, "\(name) shows nothing")
+        let data = try #require(picture.representation(using: .png, properties: [:]))
+        pictures.append(data)
+        // For whoever wants to look at them.
+        if let folder = ProcessInfo.processInfo.environment["PROJECT_CONTROL_PICTURES"] {
+            try data.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name)-\(look == .aqua ? "light" : "dark").png"))
+        }
+    }
+    #expect(pictures[0] != pictures[1])
+}
+
+private func colours(in picture: NSBitmapImageRep) -> Int {
+    var found: Set<Int> = []
+    for y in stride(from: 0, to: picture.pixelsHigh, by: 5) {
+        for x in stride(from: 0, to: picture.pixelsWide, by: 5) {
+            guard let colour = picture.colorAt(x: x, y: y) else { continue }
+            found.insert(Int(colour.redComponent * 31) << 10 | Int(colour.greenComponent * 31) << 5 | Int(colour.blueComponent * 31))
+        }
+    }
+    return found.count
+}
 
 /// A folder of its own with two projects in it, encrypted storage in memory,
 /// and a stand-in for both tools. Nothing here opens a window, a browser, or
@@ -22,6 +61,7 @@ final class TestPlace {
     let root: URL
     let store: ProjectControlStore
     private(set) var model: PortfolioModel
+    private var earlier: [PortfolioModel] = []
     /// Set by a test for the stand-in, on top of its own environment.
     var environment: [String: String] = [:]
     /// Something else in place of the stand-in.
@@ -63,14 +103,20 @@ final class TestPlace {
         model.center.farewell = .milliseconds(200)
         // How busy the real Mac is changes nothing.
         model.fleet.room = { MacRoom(memory: 48 << 30, processors: 16) }
+        // Branches of their own have their folders here, and beside the projects.
+        model.copies.home = folder.appendingPathComponent("copies", isDirectory: true)
+        // GitHub's own program, which would know the owner, is never used.
+        model.pulls.findTool = { _ in nil }
+        model.pulls.openTerminal = { _ in false }
         // The owner's own start files are never read.
         let home = folder.appendingPathComponent("shell-home").path
         model.center.shellCommand = { ShellCommand($0, folder: $1, shell: "/bin/zsh", environment: ["HOME": home, "ZDOTDIR": home, "PATH": "/usr/bin:/bin"]) }
         return model
     }
 
-    /// The same, and from now on it is the one the test asks.
-    func restart() -> PortfolioModel { model = newModel(); return model }
+    /// The same, and from now on it is the one the test asks. The one before stays
+    /// as well: what it was doing may go on for a moment.
+    func restart() -> PortfolioModel { earlier.append(model); model = newModel(); return model }
 
     private func configuration(_ provider: AgentProvider) -> AgentRuntimeConfiguration {
         let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("RuntimeFixtures")
@@ -123,6 +169,8 @@ final class TestPlace {
 
     @discardableResult
     func git(_ arguments: [String], in name: String) async throws -> String { try await Self.git(arguments, at: root.appendingPathComponent(name, isDirectory: true)) }
+    @discardableResult
+    func git(_ arguments: [String], at folder: String) async throws -> String { try await Self.git(arguments, at: URL(fileURLWithPath: folder, isDirectory: true)) }
 
     /// It holds no thread while Git works: on the main thread, all other tests
     /// would wait as well.

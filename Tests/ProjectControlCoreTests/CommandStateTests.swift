@@ -87,14 +87,57 @@ struct CommandStateTests {
         older.workspaceState.command = CommandState(trustedFolders: ["/code/atlas", "/code/given-up"], allowsFullAccess: true, drafts: ["claude:a": "text"])
         older.workspaceState.command.cloud = CloudState(agreed: ["claude", "codex"], maySendRepository: true)
         older.workspaceState.command.fleet.settings = Mission.Settings(rounds: 4, startsAtOnce: true)
+        older.workspaceState.command.fleet.keep([ManagerConversation(provider: .claude, session: "talk", title: "Tide tables")])
         var current = DurableApplicationState()
         current.workspaceState.command.trustedFolders = ["/code/atlas", "/code/newer"]
         let restored = older.preparedForRestore(replacing: current).workspaceState
         #expect(!restored.preferences.engineAccessEnabled && !restored.command.allowsFullAccess)
         #expect(restored.command.trustedFolders == ["/code/atlas"] && restored.command.drafts == ["claude:a": "text"])
         #expect(!restored.command.cloud.hasAgreed(to: .claude) && !restored.command.cloud.hasAgreed(to: .codex) && !restored.command.cloud.maySendRepository)
-        #expect(restored.command.fleet.settings == Mission.Settings(rounds: 4))
+        #expect(restored.command.fleet.settings == Mission.Settings(rounds: 4) && restored.command.fleet.conversations.map(\.title) == ["Tide tables"])
         // Nothing is known about now, for example on another Mac.
         #expect(older.preparedForRestore(replacing: nil).workspaceState.command.trustedFolders.isEmpty)
+    }
+
+    @Test("Nothing goes on by itself after a restore that did so when the backup was made")
+    func restoreOfWhatGoesOn() throws {
+        func copy(_ id: String, _ root: String, _ title: String) -> WorkCopy {
+            var copy = WorkCopy(id: id, origin: "/code/atlas", root: root, folder: root, branch: "work/" + id, startBranch: "main", startCommit: "a", title: title, provider: .claude)
+            var request = PullRequest(repository: CloudRepository(remote: "https://github.com/example/atlas.git")!, number: 7, title: title, base: "main", branch: "work/" + id)
+            request.repairs = true
+            copy.request = request
+            return copy
+        }
+        let asker = SessionAddress(provider: .claude, nativeID: "one", folder: "/code/atlas", title: "Asks")
+        var then = CommandState()
+        var atlas = ProjectContext()
+        atlas.instructions = "Write tests."; atlas.keepsNotes = true; atlas.friends = ["harbor"]; atlas.add("Ports are fixed.")
+        atlas.add(folder: "/code/shared"); atlas.add(folder: "/code/given-up")
+        then.contexts = ["atlas": atlas]
+        then.schedules = [Schedule(prompt: "Look for broken links", project: nil, rhythm: .daily, minute: 540)]
+        then.rests = [LimitRest(asker, opensAt: Date())]
+        then.talks = [ProjectTalk(from: ProjectID("atlas"), to: ProjectID("harbor"), name: "harbor", asker: asker, text: "Which port?")]
+        then.copies = CopyState(copies: [copy("old", "/copies/old", "As it was"), copy("gone", "/copies/gone", "Not known now")], author: GitAuthor(name: "Bob", email: "bob@example.com"), repairs: true)
+
+        var now = CommandState(), paused = ProjectContext(), shared = ProjectContext()
+        paused.isPaused = true; shared.add(folder: "/code/shared"); shared.isPaused = true
+        now.contexts = ["atlas": shared, "quay": paused]
+        now.copies = CopyState(copies: [copy("new", "/copies/new", "Made since"), copy("old", "/copies/old", "As it is")], author: GitAuthor(name: "Ada", email: "ada@example.com"))
+
+        var older = DurableApplicationState(), current = DurableApplicationState()
+        older.workspaceState.command = then; current.workspaceState.command = now
+        let restored = older.preparedForRestore(replacing: current).workspaceState.command
+        #expect(restored.schedules.map(\.prompt) == ["Look for broken links"] && !restored.schedules.contains { $0.isOn })
+        #expect(restored.rests.isEmpty && restored.talks.isEmpty)
+        let context = try #require(restored.contexts["atlas"])
+        #expect(context.instructions == "Write tests." && context.kept.map(\.text) == ["Ports are fixed."])
+        #expect(!context.keepsNotes && context.friends.isEmpty && context.folders == ["/code/shared"] && context.isPaused)
+        #expect(restored.contexts["quay"]?.isPaused == true)
+        // The branches and folders are those that lie on this Mac now.
+        #expect(restored.copies.copies.map(\.title) == ["Made since", "As it is", "Not known now"] && restored.copies.author?.name == "Ada")
+        #expect(!restored.copies.copies.contains { $0.request?.repairs != false } && !restored.copies.repairs)
+
+        let elsewhere = older.preparedForRestore(replacing: nil).workspaceState.command
+        #expect(elsewhere.contexts["atlas"]?.folders == [] && elsewhere.copies.copies.count == 2 && elsewhere.copies.author?.name == "Bob")
     }
 }

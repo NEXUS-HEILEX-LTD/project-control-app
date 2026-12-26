@@ -16,8 +16,14 @@ struct ProjectMenu: View {
         if let folder = ProjectFolders.main(item, model) {
             ForEach(AgentProvider.allCases.reversed()) { tool in Button("New session with \(tool.displayName)") { model.newSession(tool, in: folder) } }
         }
+        Button("Ask its Manager") { model.showManager(about: item.id) }.disabled(!model.hasManager(item.id))
         Button("New task…") { model.writeTask(in: item.id) }
+        Button("Suggest what to do next") { model.show(item.id); model.talks.suggest(in: item.id) }.disabled(!model.center.isOn || model.talks.looker(at: item.id) != nil)
+        Button("Schedule a prompt…") { model.routines.editing = model.routines.draft(for: item.id) }.disabled(!model.workspace.isReady)
+        Divider()
         Button("Edit the goal…") { model.writtenGoal = item.id }.disabled(!model.workspace.isReady)
+        Button("Set it up…") { model.show(item.id, .setup) }
+        if model.center.isPaused(item.id) { Button("Resume") { model.routines.resume(item.id) } } else { Button("Pause") { model.routines.pause(item.id) }.disabled(!model.workspace.isReady) }
         Divider()
         Button(isPinned ? "Unpin" : "Pin to the top") { model.center.update { $0.setPinned(item.id, !isPinned) } }
         Button("Rename…") { model.renaming = item.id }
@@ -97,12 +103,14 @@ struct ProjectDialogs: ViewModifier {
             .onChange(of: model.renaming) { _, id in if let id { name = model.workspace.projects.first { $0.id == id }?.displayName ?? "" } }
             .sheet(item: $model.writtenTask) { TaskEditor(model: model, task: $0) }
             .sheet(item: $model.writtenGoal) { ProjectPlanEditor(workspace: model.workspace, initialProjectID: $0) }
+            .sheet(item: Binding { model.routines.editing } set: { model.routines.editing = $0 }) { ScheduleSheet(model: model, schedule: $0) }
             .confirmationDialog("Stop its work and close it?", isPresented: Binding(get: { model.closing != nil }, set: { if !$0 { model.closing = nil } }),
                 titleVisibility: .visible, presenting: model.closing) { session in
                 Button("Stop and close") { model.closeNow(session) }
                 Button("Cancel", role: .cancel) {}
             } message: { session in
-                Text(!session.isWorking && session.background.isEmpty ? "A command you ran in “\(session.title)” is still running. It ends with it."
+                Text(model.routines.rest(of: session) != nil ? "“\(session.title)” goes on by itself when the plan opens again. It does not once it is closed. What it has done so far stays."
+                    : !session.isWorking && session.background.isEmpty ? "A command you ran in “\(session.title)” is still running. It ends with it."
                     : "“\(session.title)” is still working here. What it has done so far stays, and you can go on with it later.")
             }
     }

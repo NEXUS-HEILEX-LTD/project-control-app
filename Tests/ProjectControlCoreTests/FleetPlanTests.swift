@@ -54,7 +54,11 @@ struct FleetPlanTests {
         // No version is a fact of a repository, and unknown without one.
         #expect(rows[1]["versions"].arrayValue == [] && rows[1]["lastCommand"].stringValue == "needs the owner: which licence?")
         #expect(rows[2]["versions"] == .null && rows[2]["git"].boolValue == false && rows[2]["folder"].stringValue == "papers")
-        for text in [brief.json, brief.prompt(for: "Finish them")] { #expect(!text.contains("/Users") && !text.contains("someone")) }
+        #expect(!brief.facts().contains("/Users") && !brief.facts().contains("someone"))
+        // Only where the Manager may look into a folder it hears where that lies.
+        var open = Self.project("quay"); open.reads = "/Users/someone/code/quay"
+        let row = try #require(try RuntimeJSON.parse(Data(FleetBrief([open, Self.project("harbor")]).json.utf8)).arrayValue)
+        #expect(row[0]["reads"].stringValue == "/Users/someone/code/quay" && row[1]["reads"] == .null)
     }
 
     @Test("What others wrote in a project stays out where the owner does not read the plan first")
@@ -69,15 +73,39 @@ struct FleetPlanTests {
         let brief = FleetBrief((0..<900).map { Self.project("project-\($0)", commits: Array(repeating: long, count: 6), files: (0..<40).map { "file-\($0).txt" }, goal: long) })
         #expect(brief.json.utf8.count <= FleetBrief.maximumBytes && brief.projects.count == 900)
         #expect(brief.json.contains("\"project-0\"") && brief.json.contains("\"project-899\""))
+        // In a conversation that goes on there is room for less.
+        let later = FleetBrief((0..<60).map { Self.project("project-\($0)", commits: Array(repeating: long, count: 6), files: (0..<40).map { "file-\($0).txt" }, goal: long) }, bytes: FleetBrief.laterBytes)
+        #expect(later.json.utf8.count <= FleetBrief.laterBytes && later.json.contains("\"project-59\""))
     }
 
-    @Test("The question holds the owner's words, what was said before, and the day")
+    @Test("With each message go the day, what happened since the last, and what was said before the conversation")
     func question() {
         let talks = (1...4).map { FleetTalk(command: "Command \($0)", answer: "Answer \($0)", date: Self.ago(Double(5 - $0))) }
-        let text = FleetBrief([Self.project("atlas")]).prompt(for: "Finish all of them", after: talks, on: Self.now)
-        #expect(text.contains("<command>\nFinish all of them\n</command>") && text.contains("Today is 2027-01-15"))
+        let brief = FleetBrief([Self.project("atlas")])
+        let text = brief.facts(news: ["10:00: atlas is \u{202E}done.\nReally"], after: talks, on: Self.now)
+        #expect(text.contains("Today is 2027-01-15") && text.contains("oldest first:\n- 10:00: atlas is \\u{202E}done. Really\n"))
         #expect(!text.contains("Command 1") && text.contains("the owner: Command 2\n  You: Answer 2") && text.contains("Command 4"))
-        #expect(!FleetBrief([]).prompt(for: "x").contains("What was said before"))
+        #expect(!text.contains("no work now") && !text.contains("without one"))
+        var more = brief
+        more.others = [.init(name: "qu\u{202E}ay", reason: "the owner has paused it", reads: "/code/quay"), .init(name: "zebra", reason: "its folder is not on this Mac")]
+        more.strays = 3
+        #expect(more != brief && more.reads == brief.reads + ["/code/quay"] && more.facts().hasSuffix("The projects, as JSON:\n" + brief.json))
+        #expect(more.facts().contains("- qu\\u{202E}ay: the owner has paused it, reads /code/quay\n- zebra: its folder is not on this Mac\n\nBeside the projects lie 3 folders without one."))
+        #expect(text.hasSuffix("The projects, as JSON:\n" + brief.json) && !brief.facts().contains("What was said before") && !brief.facts().contains("What happened"))
+    }
+
+    @Test("Sessions of the last command stand first, so that those which failed can be taken up again")
+    func lastCommand() throws {
+        let sessions = (1...6).map { Self.session("n\($0)", "/code/atlas", title: "Session \($0)") }
+        var project = Self.project("atlas", sessions: sessions)
+        project.work = [sessions[5].id: "its part of the last command: failed, no compiler"]
+        let brief = FleetBrief([project], last: ["atlas": "failed: no compiler"])
+        #expect(brief.sessions["s1"]?.record.nativeID == "n6" && brief.sessions["s2"]?.record.nativeID == "n1" && brief.sessions.count == 4)
+        #expect(brief.json.contains("its part of the last command: failed, no compiler"))
+        // Also where there is room for next to nothing.
+        #expect(FleetBrief([project], bytes: 10).sessions.values.map(\.record.nativeID) == ["n6"])
+        // The Manager of one project sees all of them in their own order.
+        #expect(FleetBrief(about: project).sessions["s1"]?.record.nativeID == "n1")
     }
 
     @Test("The form of the answer is strict: every field is wanted, and no other is allowed")
@@ -96,22 +124,48 @@ struct FleetPlanTests {
 
     // MARK: What it answers
 
-    @Test("An answer names only what it was told of, each project once, and what it forgets is said")
+    @Test("An answer names only what it was told of, each piece once, and what it forgets is said")
     func reading() throws {
         let brief = FleetBrief([
             Self.project("atlas", sessions: [Self.session("a", "/code/atlas", .past), Self.session("b", "/code/atlas", .working)]),
             Self.project("harbor", sessions: [Self.session("c", "/code/harbor", .needsAnswer, provider: .codex)]),
             Self.project("lantern"), Self.project("quarry"),
         ])
-        let plan = try FleetPlan(Self.answer(work: [("p1", "/clear the way\nnow", "s1", "codex"), ("p1", "Twice", "", "any"), ("p9", "Nowhere", "", "any"), ("p2", "", "s1", "codex")],
+        let plan = try FleetPlan(Self.answer(work: [("p1", "/clear the way\nnow", "s1", "codex"), ("p1", "A second piece", "s1", "any"), ("p1", "a second PIECE", "", "any"), ("p9", "Nowhere", "", "any"), ("p2", "", "s1", "codex")],
             stop: ["s2", "s2", "s1", "s7"], left: [("p3", "Released: v1.0"), ("p1", "Also left")]), command: "Finish all", brief: brief)
-        #expect(plan.work.map(\.name) == ["atlas", "harbor"] && !plan.isAnswer)
+        #expect(plan.work.map(\.name) == ["atlas", "atlas", "harbor"] && plan.work.map(\.number) == [1, 2, 1] && !plan.isAnswer)
         // The session's own tool counts, and no title is a command of a tool.
         #expect(plan.work[0].session?.nativeID == "a" && plan.work[0].tool == .claude && plan.work[0].title == "clear the way now")
-        // A session of another project does not go on here.
-        #expect(plan.work[1].session == nil && plan.work[1].tool == .codex && plan.work[1].title == "Finish all")
+        // One session takes one piece, and one of another project does not go on here.
+        #expect(plan.work[1].session == nil && plan.work[1].tool == nil && plan.work[1].title == "A second piece")
+        #expect(plan.work[2].session == nil && plan.work[2].tool == .codex && plan.work[2].title == "Finish all")
+        // Each piece hears of the others in its project, and of no other project.
+        #expect(plan.prompt(for: plan.work[0]).contains("\n- A second piece\n") && plan.prompt(for: plan.work[0]).contains("About your piece of it:"))
+        #expect(!plan.prompt(for: plan.work[2]).contains("Other sessions") && plan.prompt(for: plan.work[2]).contains("About this project:"))
         #expect(plan.stop.map(\.nativeID) == ["b"])
         #expect(plan.left.map(\.name) == ["lantern", "quarry"] && plan.left[0].reason == "Released: v1.0" && plan.left[1].reason.contains("said nothing"))
+    }
+
+    @Test("The Manager of one project knows more of it, and divides a command into pieces")
+    func one() throws {
+        var project = Self.project("atlas", sessions: [Self.session("a", "/code/atlas", .past, title: "The map"), Self.session("b", "/code/atlas", .working, title: "The guide")], goal: "A map")
+        project.instructions = "Use \u{202E}tabs"; project.notes = ["The owner likes blue"]; project.work = [project.today.sessions[0].id: "branch claude/map, 2 commits not taken in yet"]
+        let brief = FleetBrief(about: project, last: "“Before”: done")
+        #expect(brief.isForOne && brief.order == ["p1"])
+        for part in ["Use \\\\u{202E}tabs", "The owner likes blue", "branch claude/map, 2 commits not taken in yet", "“Before”: done", "The guide"] { #expect(brief.json.contains(part), "\(part)") }
+        #expect(brief.facts().contains("The project, as JSON:") && !brief.facts().contains("/code/"))
+
+        let plan = try FleetPlan(Self.answer(work: [("p1", "Go on with the map", "s1", "any"), ("p1", "Write the tests", "", "codex")], place: "branches"), command: "finish both", brief: brief)
+        #expect(plan.project == project.today.id && plan.place == .copy && plan.left.isEmpty && plan.work.map(\.number) == [1, 2])
+        #expect(plan.work[0].session?.nativeID == "a" && plan.work[1].session == nil && plan.work[1].tool == .codex)
+        let text = plan.prompt(for: plan.work[1])
+        #expect(text.hasPrefix("Write the tests\n\nMy command for this project: “finish both”\n") && text.contains("\n- Go on with the map\n") && !text.contains("all my projects"))
+        #expect(FleetPlan.wrote(text))
+        // More than so many at once would only get in each other's way.
+        let many = try FleetPlan(Self.answer(work: (1...40).map { ("p1", "Piece \($0)", "", "any") }), command: "all", brief: brief)
+        #expect(many.work.count == FleetPlan.maximumPieces)
+        // To say nothing of the project is an answer, and leaves nothing out.
+        #expect(try FleetPlan(Self.answer(), command: "how far is it?", brief: brief).left.isEmpty)
     }
 
     @Test("A question gets only an answer, and hidden words are written out")
@@ -141,10 +195,11 @@ struct FleetPlanTests {
         let brief = FleetBrief([Self.project("atlas")])
         func plan(_ place: String) throws -> FleetPlan { try FleetPlan(Self.answer(work: [("p1", "Finish it", "", "any")], place: place), command: "finish all", brief: brief) }
         let cloud = try plan("cloud")
-        #expect(cloud.isInCloud == true)
-        #expect(try plan("mac").isInCloud == false)
-        #expect(try plan("any").isInCloud == nil)
-        #expect(try plan("elsewhere").isInCloud == nil)
+        #expect(cloud.place == .cloud)
+        #expect(try plan("mac").place == .folder)
+        #expect(try plan("branches").place == .copy)
+        #expect(try plan("any").place == nil)
+        #expect(try plan("elsewhere").place == nil)
         let text = cloud.prompt(for: cloud.work[0], inCloud: true)
         #expect(text.hasPrefix("Finish it\n\nMy command to all my projects: “finish all”\n") && text.contains("Work only in this repository"))
         #expect(!text.contains("STATUS") && !text.contains("push") && !text.contains("this folder") && text.contains("do not send or buy anything, and delete nothing"))
@@ -168,11 +223,11 @@ struct FleetPlanTests {
 @Suite("How a command to many projects is followed to its end")
 struct MissionTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
-    private let one = ProjectID("atlas"), two = ProjectID("harbor")
+    private let one = WorkPiece(ProjectID("atlas")), two = WorkPiece(ProjectID("harbor"))
 
     private func mission(rounds: Int = 3) -> Mission {
         Mission(command: "Finish all", startedAt: now, settings: .init(rounds: rounds), items: [one, two].map {
-            Mission.Item(project: $0, name: $0.rawValue, folder: "/code/\($0.rawValue)", provider: .claude, title: "Finish it", prompt: "First prompt")
+            Mission.Item(project: $0.project, name: $0.project.rawValue, folder: "/code/\($0.project.rawValue)", provider: .claude, title: "Finish it", prompt: "First prompt")
         })
     }
     private func finished(_ report: WorkReport?, didWork: Bool = true, isOwners: Bool = false) -> Mission.Ending {
@@ -342,7 +397,7 @@ struct MissionTests {
     func stored() throws {
         var state = FleetState()
         var open = mission(); open.command = "The oldest"
-        let over = (1...14).map { number in var mission = mission(); mission.command = "Command \(number)"; mission.stop(now: now); return mission }
+        let over = (1...FleetState.maximumMissions + 2).map { number in var mission = mission(); mission.command = "Command \(number)"; mission.stop(now: now); return mission }
         state.keep(over + [open])
         #expect(state.missions.count == FleetState.maximumMissions + 1 && state.missions.first?.command == "Command 1" && state.missions.last?.command == "The oldest")
         for number in 1...8 { state.add(FleetTalk(command: "\(number)", answer: "", date: now)) }
@@ -354,9 +409,35 @@ struct MissionTests {
         var newer = mission(); newer.command = "Newer"
         newer.sent(one); newer.ended(one, finished(WorkReport(.done, "tagged")), now: now)
         let outcomes = FleetState.outcomes([newer] + over)
-        #expect(outcomes[one] == "“Newer”: done, tagged" && outcomes[two] == "“Newer”: waits for its turn")
+        #expect(outcomes[one.project] == "“Newer”: done, tagged" && outcomes[two.project] == "“Newer”: waits for its turn")
         newer.interrupted()
-        #expect(FleetState.outcomes([newer])[two] == "“Newer”: paused")
+        #expect(FleetState.outcomes([newer])[two.project] == "“Newer”: paused")
+        // Each Manager remembers its own talk.
+        state = FleetState()
+        for number in 1...8 { state.add(FleetTalk(command: "\(number)", answer: "", date: now)); state.add(FleetTalk(command: "Atlas \(number)", answer: "", date: now, project: one.project)) }
+        #expect(state.talks(about: nil).map(\.command) == ["3", "4", "5", "6", "7", "8"] && state.talks(about: one.project).map(\.command).last == "Atlas 8")
+        #expect(state.talks(about: two.project).isEmpty)
+    }
+
+    @Test("Several pieces of one project are followed each for itself")
+    func pieces() throws {
+        let first = one, second = WorkPiece(one.project, 2)
+        var mission = Mission(command: "Do both", project: one.project, startedAt: now, items: [1, 2].map {
+            Mission.Item(project: one.project, number: $0, name: "atlas", folder: "/code/atlas", provider: .claude, hasOwnBranch: true, title: "Piece \($0)", prompt: "Begin")
+        })
+        #expect(mission.items.map(\.id) == [first, second] && mission.projects == 1)
+        mission.sent(first); mission.moved(first, to: "/copies/atlas/one"); mission.identified(first, as: "s-1"); mission.arrived(first)
+        #expect(mission[first]?.folder == "/copies/atlas/one" && mission[second]?.folder == "/code/atlas" && mission[second]?.state == .waiting)
+        mission.ended(first, finished(WorkReport(.done, "the first one")), now: now)
+        #expect(mission[first]?.state == .done && mission[second]?.prompt == "Begin" && !mission.isOver)
+        mission.stop(second, now: now)
+        #expect(mission.isOver && mission[first]?.hasOwnBranch == true)
+        #expect(try JSONDecoder().decode(Mission.self, from: JSONEncoder().encode(mission)) == mission)
+        // What an earlier version stored has one piece for each project.
+        var old = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(self.mission())) as? [String: Any])
+        var settings = try #require(old["settings"] as? [String: Any]); settings["place"] = nil; old["settings"] = settings
+        let read = try JSONDecoder().decode(Mission.self, from: JSONSerialization.data(withJSONObject: old))
+        #expect(read.items.map(\.id) == [one, two] && read.settings.place == .folder && read.items.allSatisfy { !$0.hasOwnBranch } && read.project == nil)
     }
 
     @Test("The program may hold many files open, as many sessions need")

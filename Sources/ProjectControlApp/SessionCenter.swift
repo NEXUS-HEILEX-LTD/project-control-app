@@ -39,6 +39,8 @@ final class SessionCenter: ObservableObject {
     let center: CommandCenter
     /// Those that run in the cloud. No tool on this Mac lists them.
     weak var cloud: CloudCenter?
+    /// Sessions with a folder of their own belong to the project it was made from.
+    weak var copies: CopyCenter?
     private let workspace: WorkspaceModel
     private let lister = AgentSessionLister()
     private let notifier = SessionNotifier()
@@ -91,13 +93,14 @@ final class SessionCenter: ObservableObject {
             aliases: workspace.identityAliases, repositories: repositories,
             sessions: center.merged(into: listed) + (cloud?.records ?? []),
             tasks: workspace.planning.tasks, state: state,
-            folders: approvedFolders + (workspace.state.trackedFolders ?? []))
+            folders: approvedFolders + (workspace.state.trackedFolders ?? []), origins: copies?.origins ?? CopyOrigins())
         if next != today { today = next }
         center.know(lastTools: lastTools(in: next))
+        center.fleet?.stayAwake()
         // Before the first list arrives nothing is known to wait, and the
         // whole list would look new.
         guard !catalog.sources.isEmpty else { return }
-        let started = notifier.newlyWaiting(in: next)
+        let started = notifier.newlyWaiting(in: next).filter { isTold(of: next.projectBySession[$0.id], isNeeded: $0.activity != .finished) }
         if state.notifies, !started.isEmpty, NSApp?.isActive != true {
             notifier.post(started) { session in
                 next.projectBySession[session.id].map { workspace.title(for: $0) }
@@ -125,14 +128,36 @@ final class SessionCenter: ObservableObject {
     /// Tells the owner that the Manager's plan waits for them.
     func tell(_ plan: FleetPlan) {
         guard state.notifies, NSApp?.isActive != true else { return }
-        notifier.post(plan.work.isEmpty ? "The Manager has a question for you" : "The Manager has a plan for \(plan.work.count) project\(plan.work.count == 1 ? "" : "s")",
-            "“\(ApplicationVisibleText.shown(String(plan.command.prefix(80))))”")
+        let count = Set(plan.work.map(\.project)).count
+        notifier.post(plan.isAnswer ? "The Manager has answered" : plan.work.isEmpty ? "The Manager has a question for you" : "The Manager has a plan for " + (plan.project == nil ? "\(count) project\(count == 1 ? "" : "s")" : ApplicationVisibleText.shown(plan.work[0].name)),
+            "“\(ApplicationVisibleText.shown(String(plan.command.prefix(80))))”", session: ManagerCenter.key(plan.project))
+    }
+
+    /// Everything that waits for the owner: sessions, and questions from one
+    /// project to another.
+    var waitingCount: Int { today.waitingCount + (center.talks?.waiting().count ?? 0) }
+
+    /// Whether macOS may say something about a project, by its own setting.
+    /// `isNeeded`: something does not go on without the owner.
+    func isTold(of project: ProjectID?, isNeeded: Bool) -> Bool {
+        switch center.context(of: project).notices {
+        case .everything: true
+        case .needsMe: isNeeded
+        case .nothing: false
+        }
+    }
+
+    /// Tells the owner something about one session.
+    func tell(_ title: String, _ body: String, session: String?, of project: ProjectID? = nil, isNeeded: Bool = true) {
+        guard state.notifies, NSApp?.isActive != true, isTold(of: project ?? session.flatMap { today.projectBySession[$0] }, isNeeded: isNeeded) else { return }
+        notifier.post(title, body, session: session)
     }
 
     /// Tells the owner that a command to all projects is over.
     func tell(_ mission: Mission) {
         guard state.notifies, NSApp?.isActive != true else { return }
-        notifier.post(mission.items.count == 1 ? "Your command is carried out" : "Your command to \(mission.items.count) projects is carried out",
+        let count = mission.projects
+        notifier.post(count == 1 ? "Your command is carried out" + (mission.items.first.map { " in \(ApplicationVisibleText.shown($0.name))" } ?? "") : "Your command to \(count) projects is carried out",
             "“\(ApplicationVisibleText.shown(String(mission.command.prefix(80))))”: \(mission.summary)")
     }
 
@@ -150,7 +175,7 @@ final class SessionCenter: ObservableObject {
     /// project its folder lies in.
     func project(in folder: String, id: String? = nil) -> ProjectSnapshot? {
         if let known = id.flatMap({ today.projectBySession[$0] }) { return today.projects.first { $0.id == known }?.project }
-        let folder = SessionListingState.canonicalFolder(folder)
+        let folder = copies?.origin(of: folder) ?? SessionListingState.canonicalFolder(folder)
         return today.projects.compactMap { item -> (project: ProjectSnapshot, length: Int)? in
             let paths = workspace.paths(for: item.id).filter { SessionProjectMatcher.contains(folder, in: $0) }
             return paths.map(\.count).max().map { (item.project, $0) }

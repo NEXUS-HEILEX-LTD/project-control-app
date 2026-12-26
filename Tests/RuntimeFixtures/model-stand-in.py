@@ -6,6 +6,10 @@ port of 127.0.0.1, which it prints as its first line. It thinks nothing: a promp
 says what it should do.
 
   {{say:TEXT}}          answers with the text
+  {{text:BASE64}}       the same, for a text of several lines
+  {{read:FILE}}         reads a file
+  {{look:FILE}}         looks at a picture
+  {{find:WORD:FOLDER}}  looks for a word in a folder
   {{run:COMMAND}}       runs a command, as far as the tool lets it
   {{outside:COMMAND}}   the same, and in Codex asks to leave the sandbox for it
   {{write:FILE:TEXT}}   makes a file of one line
@@ -53,6 +57,8 @@ def plan_of(texts, everything, results):
     asked = orders(texts)
     if asked:
         verb, value = asked[-1]
+        if verb == "text":
+            return "say", base64.b64decode(value).decode()
         return ("json", base64.b64decode(value).decode()) if verb == "json" else (verb, value)
     for text in reversed(texts):  # after a stop, the prompt before it comes along once more
         if found := re.search(r"Create the file (\S+) .*the line: (.+)", text):
@@ -67,6 +73,12 @@ def plan_of(texts, everything, results):
     if results:
         return "say", "Done: " + results[-1][:200]
     return "say", "Hello from the stand-in"
+
+
+def marks(request):
+    """Words that a test hid somewhere, such as MARK-ORDER, and that have
+    reached the model."""
+    return sorted(set(re.findall(r"MARK-[A-Z]+", json.dumps(request))))
 
 
 def pieces(verb, value):
@@ -149,6 +161,7 @@ class Model(http.server.BaseHTTPRequestHandler):
         blocks = [block for message in fresh if isinstance(message["content"], list) for block in message["content"]]
         results = [part if isinstance(part, str) else "\n".join(piece.get("text", "") for piece in part)
                    for part in (block.get("content") or "" for block in blocks if block["type"] == "tool_result")]
+        shown = [part for block in blocks if block["type"] == "tool_result" and isinstance(block.get("content"), list) for part in block["content"]]
         names = [tool.get("name") for tool in request.get("tools", [])]
         said = [text for message in fresh for text in texts(message)]
         everything = [text for message in messages if message["role"] == "user" for text in texts(message)]
@@ -156,8 +169,8 @@ class Model(http.server.BaseHTTPRequestHandler):
         if not names:
             verb, value = "say", '{"title": "A stand-in session"}'  # a title, or another small job
         form = next((tool.get("input_schema") for tool in request.get("tools", []) if tool.get("name") == "StructuredOutput"), None)
-        note(tool="claude", model=request.get("model"), verb=verb, value=value, tools=len(names), results=results, known=orders(everything), form=form and sorted(form["properties"]),
-             pictures=sum(block["type"] == "image" for block in blocks), stream=bool(request.get("stream")))
+        note(tool="claude", model=request.get("model"), verb=verb, value=value, tools=len(names), offers=sorted(names), marks=marks(request), results=results, known=orders(everything), form=form and sorted(form["properties"]),
+             pictures=sum(block["type"] == "image" for block in blocks + shown), stream=bool(request.get("stream")))
         if verb == "refuse":
             status = int(value)
             kind = {401: "authentication_error", 429: "rate_limit_error", 529: "overloaded_error"}.get(status, "api_error")
@@ -170,6 +183,9 @@ class Model(http.server.BaseHTTPRequestHandler):
             "later": ("Bash", {"command": value, "description": "What the prompt asks for", "run_in_background": True}),
             "write": ("Write", {"file_path": folder + "/" + file, "content": line + "\n"}),
             "append": ("Bash", {"command": "echo '%s' >> %s" % (line, file), "description": "Add a line"}),
+            "read": ("Read", {"file_path": value}),
+            "look": ("Read", {"file_path": value}),
+            "find": ("Grep", {"pattern": file, "path": line, "output_mode": "files_with_matches"}),
             "agent": ("Agent" if "Agent" in names else "Task", {"description": "A small job", "prompt": value, "subagent_type": "general-purpose"}),
             "ask": ("AskUserQuestion", {"questions": [{"question": "Which colour?", "header": "Colour", "multiSelect": False, "options": [
                 {"label": "Red", "description": "Like a tomato"}, {"label": "Blue", "description": "Like the sea"}]}]}),
@@ -206,12 +222,13 @@ class Model(http.server.BaseHTTPRequestHandler):
         fresh = items[max(own, default=-1) + 1:]
         results = [output if isinstance(output, str) else "\n".join(part.get("text", "") for part in output)
                    for output in (item.get("output") or "" for item in fresh if item["type"] in ("function_call_output", "custom_tool_call_output"))]
+        shown = [part for item in fresh if isinstance(item.get("output"), list) for part in item["output"]]
         names = [tool.get("name") or tool["type"] for tool in request.get("tools", [])]
         everything = [text for item in items for text in texts(item)]
         verb, value = plan_of([text for item in fresh for text in texts(item)], everything, results)
         form = ((request.get("text") or {}).get("format") or {}).get("schema")
-        note(tool="codex", model=request.get("model"), verb=verb, value=value, tools=names, results=results, known=orders(everything), form=form and sorted(form["properties"]),
-             pictures=sum(part["type"] == "input_image" for item in fresh for part in item.get("content") or []), effort=(request.get("reasoning") or {}).get("effort"))
+        note(tool="codex", model=request.get("model"), verb=verb, value=value, tools=names, offers=sorted(names), marks=marks(request), results=results, known=orders(everything), form=form and sorted(form["properties"]),
+             pictures=sum(part["type"] == "input_image" for part in shown + [part for item in fresh for part in item.get("content") or []]), effort=(request.get("reasoning") or {}).get("effort"))
         if verb == "refuse":
             return self.answer(int(value), {"error": {"type": "stand_in", "message": "The stand-in says no"}})
         file, _, line = (value or "").partition(":")
@@ -221,6 +238,9 @@ class Model(http.server.BaseHTTPRequestHandler):
             "outside": ("exec_command", {"cmd": value, "sandbox_permissions": "require_escalated", "justification": "The prompt asks for it"}),
             "write": ("exec_command", {"cmd": patch % ("*** Add File: %s\n+%s" % (file, line))}),
             "append": ("exec_command", {"cmd": patch % ("*** Update File: %s\n@@\n+%s" % (file, line))}),
+            "read": ("exec_command", {"cmd": "cat '%s'" % value}),
+            "look": ("view_image", {"path": value}),
+            "find": ("exec_command", {"cmd": "grep -rl '%s' '%s'" % (file, line)}),
             "ask": ("request_user_input", {"questions": [{"id": "colour", "header": "Colour", "question": "Which colour?", "options": [
                 {"label": "Red", "description": "Like a tomato"}, {"label": "Blue", "description": "Like the sea"}]}]}),
         }

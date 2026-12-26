@@ -6,6 +6,9 @@ import Foundation
 /// said stays with their tools.
 public struct Mission: Codable, Equatable, Identifiable, Sendable {
     public struct Settings: Codable, Equatable, Sendable {
+        /// Where new sessions work on this Mac. The cloud is chosen for each
+        /// command, and is no setting.
+        public var place: WorkPlace { didSet { if place == .cloud { place = .folder } } }
         /// How much its sessions may do without asking. Full access is given to
         /// one session by a choice of its own, and never to many at once.
         public var level: PermissionLevel { didSet { if level == .full { level = .auto } } }
@@ -17,24 +20,33 @@ public struct Mission: Codable, Equatable, Identifiable, Sendable {
         public var startsAtOnce: Bool
         /// The tool for all of them. Nil: the one each project used last.
         public var tool: AgentProvider?
+        /// The model the Manager plans with, by the name of its tool. Without one
+        /// it is what the tool uses by itself.
+        public var managerModels: [String: String] = [:]
+        /// The tool that the Manager itself is a session of. Nil: the owner's
+        /// first choice.
+        public var manager: AgentProvider?
 
-        public init(level: PermissionLevel = .auto, rounds: Int = 10, parallel: Int? = nil, startsAtOnce: Bool = false, tool: AgentProvider? = nil) {
+        public init(level: PermissionLevel = .auto, rounds: Int = 10, parallel: Int? = nil, startsAtOnce: Bool = false, tool: AgentProvider? = nil, place: WorkPlace = .folder) {
             self.level = level == .full ? .auto : level; self.rounds = max(1, rounds); self.parallel = parallel; self.startsAtOnce = startsAtOnce
-            self.tool = tool
+            self.tool = tool; self.place = place == .cloud ? .folder : place
         }
 
-        private enum CodingKeys: String, CodingKey { case level, rounds, parallel, startsAtOnce, tool }
+        private enum CodingKeys: String, CodingKey { case level, rounds, parallel, startsAtOnce, tool, place, managerModels, manager }
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             self.init(level: try container.decodeIfPresent(PermissionLevel.self, forKey: .level) ?? .auto,
                 rounds: try container.decodeIfPresent(Int.self, forKey: .rounds) ?? 10,
                 parallel: try container.decodeIfPresent(Int.self, forKey: .parallel),
                 startsAtOnce: try container.decodeIfPresent(Bool.self, forKey: .startsAtOnce) ?? false,
-                tool: try container.decodeIfPresent(AgentProvider.self, forKey: .tool))
+                tool: try container.decodeIfPresent(AgentProvider.self, forKey: .tool),
+                place: try container.decodeIfPresent(WorkPlace.self, forKey: .place) ?? .folder)
+            managerModels = try container.decodeIfPresent([String: String].self, forKey: .managerModels) ?? [:]
+            manager = try container.decodeIfPresent(AgentProvider.self, forKey: .manager)
         }
     }
 
-    /// The part of one project.
+    /// The part of one project, or one of several pieces of it.
     public struct Item: Codable, Equatable, Identifiable, Sendable {
         public enum State: String, Codable, Sendable, CaseIterable {
             /// `prompt` goes out as soon as there is room, and not before
@@ -43,8 +55,14 @@ public struct Mission: Codable, Equatable, Identifiable, Sendable {
             case working, needsOwner, done, failed, stopped
         }
         public var project: ProjectID
+        /// Which piece of the project's part it is, where there are several.
+        public private(set) var number: Int?
         public var name: String
+        /// Where its session works on this Mac.
         public var folder: String
+        /// It works on a branch of its own. Once that is made, `folder` is the
+        /// one that belongs to it.
+        public var ownBranch: Bool?
         public var provider: AgentProvider
         /// The owner named the tool, or an earlier session goes on, so the
         /// other tool never gets it.
@@ -68,12 +86,15 @@ public struct Mission: Codable, Equatable, Identifiable, Sendable {
         public var idle = 0
         public var failures = 0
         public var notBefore: Date?
-        public var id: ProjectID { project }
+        public var id: WorkPiece { WorkPiece(project, number ?? 1) }
 
-        public init(project: ProjectID, name: String, folder: String, provider: AgentProvider, keepsTool: Bool = false, isInCloud: Bool = false, title: String, prompt: String, session: String? = nil) {
-            self.project = project; self.name = name; self.folder = folder; self.provider = provider; self.keepsTool = keepsTool
-            self.isInCloud = isInCloud; self.title = title; self.prompt = prompt; self.session = session
+        public init(project: ProjectID, number: Int = 1, name: String, folder: String, provider: AgentProvider, keepsTool: Bool = false, isInCloud: Bool = false, hasOwnBranch: Bool = false,
+                    title: String, prompt: String, session: String? = nil) {
+            self.project = project; self.number = number > 1 ? number : nil; self.name = name; self.folder = folder; self.provider = provider; self.keepsTool = keepsTool
+            self.isInCloud = isInCloud; ownBranch = hasOwnBranch ? true : nil; self.title = title; self.prompt = prompt; self.session = session
         }
+
+        public var hasOwnBranch: Bool { ownBranch == true }
 
         /// Whether it moves by itself, now or later.
         public var isOpen: Bool { state == .waiting || state == .working }
@@ -102,6 +123,8 @@ public struct Mission: Codable, Equatable, Identifiable, Sendable {
 
     public var id: String
     public var command: String
+    /// The project that the command was given to. Nil: all of them.
+    public private(set) var project: ProjectID?
     /// What the Manager said to it.
     public var answer: String
     /// The projects it does not cover, and why.
@@ -115,14 +138,19 @@ public struct Mission: Codable, Equatable, Identifiable, Sendable {
     public var isClosed: Bool
     public var settings: Settings
     public var items: [Item]
+    /// The conversation with the Manager that it came from. What becomes of it
+    /// is said there.
+    public var conversation: String?
 
-    public init(id: String = UUID().uuidString.lowercased(), command: String, answer: String = "", left: [FleetPlan.Left] = [], startedAt: Date = Date(),
+    public init(id: String = UUID().uuidString.lowercased(), command: String, project: ProjectID? = nil, answer: String = "", left: [FleetPlan.Left] = [], startedAt: Date = Date(),
                 settings: Settings = Settings(), items: [Item]) {
-        self.id = id; self.command = command; self.answer = answer; self.left = left; self.startedAt = startedAt; self.settings = settings; self.items = items
+        self.id = id; self.command = command; self.project = project; self.answer = answer; self.left = left; self.startedAt = startedAt; self.settings = settings; self.items = items
         isPaused = false; isClosed = false
     }
 
-    public subscript(project: ProjectID) -> Item? { items.first { $0.project == project } }
+    public subscript(piece: WorkPiece) -> Item? { items.first { $0.id == piece } }
+    /// How many projects it is about.
+    public var projects: Int { Set(items.map(\.project)).count }
     public func count(_ state: Item.State) -> Int { items.count { $0.state == state } }
     public var isOver: Bool { !items.contains(where: \.isOpen) }
 
@@ -131,30 +159,33 @@ public struct Mission: Codable, Equatable, Identifiable, Sendable {
     /// A little after the plan opens, so that not everybody comes at once.
     static let afterLimit: TimeInterval = 60
 
-    private mutating func change(_ project: ProjectID, _ change: (inout Item) -> Void) {
-        guard let index = items.firstIndex(where: { $0.project == project }) else { return }
+    private mutating func change(_ piece: WorkPiece, _ change: (inout Item) -> Void) {
+        guard let index = items.firstIndex(where: { $0.id == piece }) else { return }
         change(&items[index])
     }
 
     // MARK: What happens to it
 
     /// Its prompt went out.
-    public mutating func sent(_ project: ProjectID) {
-        change(project) { $0.state = .working; $0.rounds += 1; $0.notBefore = nil; $0.words = ""; $0.hold = nil }
+    public mutating func sent(_ piece: WorkPiece) {
+        change(piece) { $0.state = .working; $0.rounds += 1; $0.notBefore = nil; $0.words = ""; $0.hold = nil }
         endedAt = nil
     }
 
+    /// Its branch is made, and this is the folder that belongs to it.
+    public mutating func moved(_ piece: WorkPiece, to folder: String) { change(piece) { $0.folder = folder } }
+
     /// The tool calls its session by this name.
-    public mutating func identified(_ project: ProjectID, as session: String) { change(project) { $0.session = session } }
+    public mutating func identified(_ piece: WorkPiece, as session: String) { change(piece) { $0.session = session } }
 
     /// The tool has read what was sent, so that never goes out again.
-    public mutating func arrived(_ project: ProjectID) { change(project) { if $0.session != nil { $0.prompt = nil } } }
+    public mutating func arrived(_ piece: WorkPiece) { change(piece) { if $0.session != nil { $0.prompt = nil } } }
 
     /// The tool did not take what was sent, or gave it back unread. That goes
     /// out again: at once where only a sign-in is missing, and otherwise twice
     /// and each time later.
-    public mutating func returned(_ project: ProjectID, _ prompt: String, _ reason: String? = nil, now: Date = Date()) {
-        change(project) { item in
+    public mutating func returned(_ piece: WorkPiece, _ prompt: String, _ reason: String? = nil, now: Date = Date()) {
+        change(piece) { item in
             guard item.state == .working else { return }
             item.prompt = prompt; item.rounds = max(0, item.rounds - 1)
             guard let reason else { item.state = .waiting; return }
@@ -172,8 +203,8 @@ public struct Mission: Codable, Equatable, Identifiable, Sendable {
 
     /// The owner wrote something in its session: it goes on from there, and the
     /// rounds count anew.
-    public mutating func ownerWrote(_ project: ProjectID) {
-        change(project) { item in
+    public mutating func ownerWrote(_ piece: WorkPiece) {
+        change(piece) { item in
             guard item.state != .done else { return }
             item.state = .working; item.rounds = 1; item.idle = 0; item.failures = 0; item.prompt = nil; item.words = ""; item.notBefore = nil; item.hold = nil
         }
@@ -182,9 +213,9 @@ public struct Mission: Codable, Equatable, Identifiable, Sendable {
 
     /// A turn is over. What follows is in the item: another prompt that waits
     /// for its time, or a state that waits for the owner.
-    public mutating func ended(_ project: ProjectID, _ ending: Ending, now: Date = Date()) {
+    public mutating func ended(_ piece: WorkPiece, _ ending: Ending, now: Date = Date()) {
         let most = settings.rounds
-        change(project) { item in
+        change(piece) { item in
             guard item.state == .working else { return }
             func goOn(_ prompt: String, _ words: String = "", notBefore: Date? = nil) {
                 item.state = .waiting; item.prompt = prompt; item.words = words; item.notBefore = notBefore
@@ -223,9 +254,9 @@ public struct Mission: Codable, Equatable, Identifiable, Sendable {
 
     /// The owner ends its part, or all of it. Where it had asked them
     /// something, it is still said what that was.
-    public mutating func stop(_ project: ProjectID? = nil, now: Date = Date()) {
+    public mutating func stop(_ piece: WorkPiece? = nil, now: Date = Date()) {
         for index in items.indices where items[index].isOpen || items[index].state == .needsOwner {
-            guard project == nil || items[index].project == project else { continue }
+            guard piece == nil || items[index].id == piece else { continue }
             // Words that perhaps arrived never go out again by themselves.
             if items[index].isOpen { items[index].words = "" } else { items[index].prompt = nil }
             items[index].state = .stopped; items[index].notBefore = nil; items[index].hold = nil
@@ -233,11 +264,11 @@ public struct Mission: Codable, Equatable, Identifiable, Sendable {
         if isOver, endedAt == nil { endedAt = now }
     }
 
-    /// The owner lets it go on, whatever ended it: one project's part, or all
-    /// that is not done. `except` stays as it is.
-    public mutating func goOn(_ project: ProjectID? = nil, except: Set<ProjectID> = []) {
+    /// The owner lets it go on, whatever ended it: one piece, or all that is not
+    /// done. `except` stays as it is.
+    public mutating func goOn(_ piece: WorkPiece? = nil, except: Set<WorkPiece> = []) {
         isPaused = false; isClosed = false
-        for index in items.indices where items[index].state != .done && (project == nil || items[index].project == project) && !except.contains(items[index].project) {
+        for index in items.indices where items[index].state != .done && (piece == nil || items[index].id == piece) && !except.contains(items[index].id) {
             items[index].notBefore = nil
             guard !items[index].isOpen else { continue }
             if items[index].prompt == nil { items[index].prompt = items[index].state == .needsOwner ? WorkReport.goOn : WorkReport.resume }
@@ -249,19 +280,19 @@ public struct Mission: Codable, Equatable, Identifiable, Sendable {
 
     /// The owner had let go of one that went on in the cloud, and wants to know
     /// again how far it is. Nothing goes out for that.
-    public mutating func follow(_ project: ProjectID) {
-        change(project) { $0.state = .working; $0.prompt = nil; $0.words = ""; $0.hold = nil; $0.notBefore = nil }
+    public mutating func follow(_ piece: WorkPiece) {
+        change(piece) { $0.state = .working; $0.prompt = nil; $0.words = ""; $0.hold = nil; $0.notBefore = nil }
         endedAt = nil
     }
 
     /// The other tool takes over what has not begun. In the cloud it never
     /// does: another maker would get the project.
-    public mutating func move(_ project: ProjectID, to provider: AgentProvider) {
-        change(project) { if !$0.keepsTool, !$0.hasBegun, !$0.isInCloud { $0.provider = provider } }
+    public mutating func move(_ piece: WorkPiece, to provider: AgentProvider) {
+        change(piece) { if !$0.keepsTool, !$0.hasBegun, !$0.isInCloud { $0.provider = provider } }
     }
 
-    public mutating func wait(_ project: ProjectID, _ reason: String?) {
-        change(project) { if $0.state == .waiting, $0.hold != reason { $0.hold = reason } }
+    public mutating func wait(_ piece: WorkPiece, _ reason: String?) {
+        change(piece) { if $0.state == .waiting, $0.hold != reason { $0.hold = reason } }
     }
 
     /// The app was closed, or runs the tools no more. Nothing new goes out by

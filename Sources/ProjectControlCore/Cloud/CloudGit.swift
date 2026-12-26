@@ -59,54 +59,21 @@ public enum CloudHome: Equatable, Sendable {
 /// deletes, no hook of the repository runs, and nothing asks for a password.
 public struct CloudGit: Sendable {
     public let folder: String
-    private let environment: [String: String]
-    private let reader = GitClient(timeout: .seconds(20), outputLimitBytes: 4 << 20)
-    private var url: URL { URL(fileURLWithPath: folder, isDirectory: true) }
+    private let git: OwnGit
 
     static let shownCommits = 100
     static let shownFiles = 400
 
     public init(folder: String, environment: [String: String]) {
-        self.folder = folder; self.environment = Self.environment(environment)
+        self.folder = folder; git = OwnGit(folder: folder, environment: environment)
     }
+    init(_ git: OwnGit) { folder = git.folder; self.git = git }
 
-    /// The owner's own way to GitHub stays. What a surrounding Git would leave
-    /// behind goes: it leads to another repository.
-    static func environment(_ base: [String: String]) -> [String: String] {
-        let own: Set = ["GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH", "GIT_CONFIG_GLOBAL"]
-        return base.filter { !$0.key.hasPrefix("GIT_") || own.contains($0.key) }
-            .merging(["GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", "SSH_ASKPASS_REQUIRE": "never", "GIT_PAGER": "cat", "LC_ALL": "C"]) { $1 }
-    }
-
-    /// A program of the owner's repository could run through these.
-    private static let quiet = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0",
-        "-c", "protocol.ext.allow=never", "-c", "advice.detachedHead=false"]
-
-    /// The owner's own Git, for what the network or their files need.
     @discardableResult
-    private func own(_ arguments: [String], timeout: Double = 120) async throws -> String {
-        guard let git = GitClient.trustedGitExecutablePath else { throw AgentRuntimeError.unavailable("Git was not found on this Mac.") }
-        let answer = try await CloudProcess.run(git, Self.quiet + arguments, in: folder, environment: environment, timeout: timeout)
-        guard answer.code == 0 else { throw AgentRuntimeError.unavailable(answer.code == nil ? "Git did not get an answer in time." : "Git says: \(Self.reason(answer.errors))") }
-        return answer.output
-    }
-
-    /// Git's own reason, without its advice.
-    private static func reason(_ text: String) -> String {
-        let lines = TerminalText.plain(text).split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("hint:") }
-        let first = lines.first { $0.hasPrefix("fatal:") || $0.hasPrefix("error:") || $0.hasPrefix("ERROR:") } ?? lines.last ?? "nothing"
-        return FleetBrief.line(first, 300)
-    }
-
-    /// Reads the repository without the network, and changes nothing.
-    private func read(_ arguments: [String], failing: Set<Int32> = [1, 128]) async throws -> String? {
-        try await reader.optionalText(command: arguments, in: url, acceptedFailureStatuses: failing, configurationOverrides: [])
-    }
-
-    /// The same for what others wrote: a letter in it may be no letter at all.
-    private func text(_ arguments: [String]) async throws -> String {
-        String(decoding: try await reader.run(arguments, in: url, configurationOverrides: []).stdout, as: UTF8.self)
-    }
+    private func own(_ arguments: [String], timeout: Double = 120) async throws -> String { try await git.run(arguments, timeout: timeout) }
+    private func read(_ arguments: [String]) async throws -> String? { try await git.read(arguments) }
+    private func text(_ arguments: [String]) async throws -> String { try await git.text(arguments) }
+    private func isWithin(_ older: String, _ newer: String) async throws -> Bool { try await git.isWithin(older, newer) }
 
     // MARK: Reading along
 
@@ -119,6 +86,20 @@ public struct CloudGit: Sendable {
             branches[String(parts[1].dropFirst(11))] = String(parts[0])
         }
         return branches
+    }
+
+    /// The branches on GitHub that work can go into: first the one that the
+    /// repository opens with, and the others by name.
+    public func targets() async throws -> [String] {
+        var usual: [String] = [], names: [String] = []
+        for line in try await own(["ls-remote", "--symref", "origin", "HEAD", "refs/heads/*"], timeout: 60).split(separator: "\n") {
+            let parts = line.split(separator: "\t")
+            guard parts.count == 2 else { continue }
+            if parts[1] == "HEAD", parts[0].hasPrefix("ref: refs/heads/") { usual.append(String(parts[0].dropFirst(16))) }
+            else if parts[1].hasPrefix("refs/heads/") { names.append(String(parts[1].dropFirst(11))) }
+        }
+        let known = names.filter(Self.isBranch).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        return known.filter(usual.contains) + known.filter { !usual.contains($0) }
     }
 
     /// The branch of a session: the one it was told to use, or one that has the
@@ -145,6 +126,9 @@ public struct CloudGit: Sendable {
         let changes = try await text(["diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", base, tip, "--"])
         return CloudNews(branch: branch, tip: tip, base: base, count: count, commits: Self.commits(log), files: Self.files(changes))
     }
+
+    /// Reads what GitHub has of one branch now.
+    func fetch(branch: String) async throws { try await fetch(["+refs/heads/\(branch):\(Self.remote(branch))"]) }
 
     private func fetch(_ references: [String]) async throws {
         try await own(["fetch", "--quiet", "--no-tags", "--no-prune", "--no-prune-tags", "--no-recurse-submodules", "--no-write-fetch-head", "origin"] + references)
@@ -188,15 +172,15 @@ public struct CloudGit: Sendable {
         let branch = session.branch, remote = Self.remote(branch), own = "refs/heads/\(branch)"
         guard Self.isBranch(branch) else { throw AgentRuntimeError.unavailable("The name of its branch cannot be used here.") }
         try await fetch(["+refs/heads/\(branch):\(remote)"])
-        let current = try await read(["symbolic-ref", "--quiet", "--short", "HEAD"])
+        let current = try await git.openBranch()
         let obstacle = try await hindrance()
         if current == branch {
             // Its files are open here already.
             if try await isWithin(remote, own) { return .open(branch: branch) }
             guard try await isWithin(own, remote) else { return .beside(branch: branch, reason: Self.ownCommits(branch)) }
             if let obstacle { return .beside(branch: branch, reason: obstacle) }
-            try await self.own(["merge", "--ff-only", "--quiet", remote], timeout: 600)
-            return .open(branch: branch)
+            let answer = try await git.answer(OwnGit.forward + [remote], timeout: 600)
+            return answer.code == 0 ? .open(branch: branch) : .beside(branch: branch, reason: CopyGit.refusal(answer.errors))
         }
         if try await read(["rev-parse", "--verify", "--quiet", own]) == nil {
             try await self.own(["branch", "--quiet", "--track", branch, remote])
@@ -207,25 +191,37 @@ public struct CloudGit: Sendable {
         }
         guard opens else { return .beside(branch: branch, reason: "") }
         if let obstacle { return .beside(branch: branch, reason: obstacle) }
-        do { try await self.own(["switch", "--quiet", "--no-guess", branch], timeout: 600) }
+        // A file that Git ignores here can be one of the owner's, such as keys.
+        do { try await self.own(["switch", "--quiet", "--no-guess", "--no-overwrite-ignore", branch], timeout: 600) }
         catch { return .beside(branch: branch, reason: error.localizedDescription) }
         return .open(branch: branch)
     }
 
     private static func ownCommits(_ branch: String) -> String { "Your own branch “\(FleetBrief.line(branch, 100))” has commits that the cloud does not have. Put the two together yourself." }
 
-    /// Why the files of the project have to stay as they are.
-    private func hindrance() async throws -> String? {
-        let status = try await own(["status", "--porcelain=v2", "-z", "--untracked-files=no"], timeout: 60)
-        if !status.isEmpty { return "There is work in this project that is not committed, so its files stay as they are." }
-        guard let folder = try await read(["rev-parse", "--absolute-git-dir"]) else { return nil }
-        let busy = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply"]
-        return busy.contains { FileManager.default.fileExists(atPath: folder + "/" + $0) } ? "Git is in the middle of something in this project, so its files stay as they are." : nil
+    /// Moves a branch of this Mac forward to the one on GitHub, for example
+    /// after a pull request went into it there.
+    public func catchUp(with branch: String) async throws {
+        let name = FleetBrief.line(branch, 100), own = "refs/heads/\(branch)", remote = Self.remote(branch)
+        guard Self.isBranch(branch) else { throw AgentRuntimeError.unavailable("The name of this branch cannot be used here.") }
+        try await fetch(["+refs/heads/\(branch):\(remote)"])
+        guard try await read(["rev-parse", "--verify", "--quiet", own]) != nil else { try await self.own(["branch", "--quiet", "--track", branch, remote]); return }
+        if try await isWithin(remote, own) { return }
+        guard try await isWithin(own, remote) else { throw AgentRuntimeError.unavailable("“\(name)” has commits on this Mac that GitHub does not have. Put the two together yourself.") }
+        guard try await git.openBranch() == branch else {
+            try await self.own(["fetch", "--quiet", "--no-tags", "--no-prune", "--no-prune-tags", "--no-write-fetch-head", ".", "\(remote):\(own)"])
+            return
+        }
+        guard try await !git.isInTheMiddle() else { throw AgentRuntimeError.unavailable("Git is in the middle of something in the project's folder. Finish that first.") }
+        // Git itself refuses where a file is in the way that is not committed.
+        let answer = try await git.answer(OwnGit.forward + [remote], timeout: 600)
+        guard answer.code == 0 else { throw AgentRuntimeError.unavailable(CopyGit.refusal(answer.errors)) }
     }
 
-    private func isWithin(_ older: String, _ newer: String) async throws -> Bool {
-        do { _ = try await reader.run(["merge-base", "--is-ancestor", older, newer], in: url, configurationOverrides: []); return true }
-        catch let GitClientError.commandFailed(_, status, _) where status == 1 || status == 128 { return false }
+    /// Why the files of the project have to stay as they are.
+    private func hindrance() async throws -> String? {
+        if try await git.hasUncommittedWork() { return "There is work in this project that is not committed, so its files stay as they are." }
+        return try await git.isInTheMiddle() ? "Git is in the middle of something in this project, so its files stay as they are." : nil
     }
 
     // MARK: Names

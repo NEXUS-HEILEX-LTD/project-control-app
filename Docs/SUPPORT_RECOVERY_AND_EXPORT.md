@@ -24,7 +24,9 @@ Control stop first; they stay in Codex and Claude Code. The restored state keeps
 every agent loop key you revoked since, trusts only folders you trust at that moment,
 and starts with the session list, work in sessions, full access, and token monitoring
 off until you turn them on again. Before anything goes to a cloud you are asked again, and a
-command to all projects shows its plan first.
+command to all projects shows its plan first. Every scheduled prompt is off, no pull request
+repairs itself, and what you had allowed between projects once and for all is asked about again.
+A project that you have paused stays paused.
 
 Important recovery limits:
 

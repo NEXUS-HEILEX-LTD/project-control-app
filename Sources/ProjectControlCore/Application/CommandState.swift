@@ -32,6 +32,19 @@ public struct CommandState: Codable, Equatable, Sendable {
     public var fleet: FleetState
     /// Sessions that run in the cloud, and whether they may.
     public var cloud: CloudState
+    /// Branches of their own for sessions on this Mac.
+    public var copies: CopyState
+    /// What the owner tells the sessions of a project, by its ID.
+    public var contexts: [String: ProjectContext]
+    public var schedules: [Schedule]
+    /// Sessions whose work the owner called done or opened again.
+    public var marks: [String: WorkMark]
+    /// What sessions of one project ask another one.
+    public var talks: [ProjectTalk]
+    /// Sessions that go on by themselves when a plan opens again.
+    public var rests: [LimitRest]
+    /// What sessions propose to do next. Oldest first.
+    public var steps: [ProjectStep]
 
     /// The key of the text on the start page.
     public static let startPage = "new"
@@ -39,19 +52,51 @@ public struct CommandState: Codable, Equatable, Sendable {
     static let maximumNameCharacters = 80
     static let maximumDrafts = 60
     static let maximumDraftBytes = 200_000
+    public static let maximumSchedules = 100
+    /// Tokens of the sessions that worked here, by the ID the lists use.
+    public var uses: [String: CountedUse]
+    /// The Mac does not go to sleep by itself while a session works.
+    public var keepsAwake: Bool
+
+    public static let maximumTalks = 200
+    public static let maximumSteps = 200
 
     public init(trustedFolders: Set<String> = [], allowsFullAccess: Bool = false, settings: [String: SessionSettings] = [:],
                 tools: [String: AgentProvider] = [:], drafts: [String: String] = [:], pinned: [String] = [], tasks: [String: String] = [:],
                 models: [String: [SessionModelChoice]] = [:], pinnedProjects: [String] = [], hiddenProjects: Set<String> = [],
-                projectNames: [String: String] = [:], fleet: FleetState = FleetState(), cloud: CloudState = CloudState()) {
+                projectNames: [String: String] = [:], fleet: FleetState = FleetState(), cloud: CloudState = CloudState(), copies: CopyState = CopyState(),
+                contexts: [String: ProjectContext] = [:], schedules: [Schedule] = [], marks: [String: WorkMark] = [:], talks: [ProjectTalk] = [], rests: [LimitRest] = [], steps: [ProjectStep] = [],
+                uses: [String: CountedUse] = [:], keepsAwake: Bool = false) {
         self.trustedFolders = trustedFolders; self.allowsFullAccess = allowsFullAccess; self.settings = settings
         self.tools = tools; self.drafts = drafts; self.pinned = pinned; self.tasks = tasks; self.models = models
         self.pinnedProjects = pinnedProjects; self.hiddenProjects = hiddenProjects; self.projectNames = projectNames; self.fleet = fleet
-        self.cloud = cloud
+        self.cloud = cloud; self.copies = copies; self.contexts = contexts; self.schedules = schedules; self.marks = marks; self.talks = talks; self.rests = rests; self.steps = steps
+        self.uses = uses; self.keepsAwake = keepsAwake
+    }
+
+    /// What a restored checkpoint brings back is what the owner wanted then.
+    /// Nothing in it goes on by itself, and nothing counts again that they have
+    /// taken back since. `current`: what is known about now, if anything is.
+    mutating func forgetConsent(replacing current: CommandState?) {
+        allowsFullAccess = false
+        // What leaves this Mac for a cloud is asked about again, and a plan for
+        // many projects is shown again before it starts.
+        cloud.forgetConsent()
+        fleet.settings.startsAtOnce = false
+        // A folder the owner no longer trusts stays that way. Where nothing is
+        // known about now, each folder is asked about again.
+        trustedFolders.formIntersection(current?.trustedFolders ?? [])
+        // A scheduled prompt waits until it is turned on again. What was on its
+        // way between sessions has arrived since, or never will.
+        for index in schedules.indices { schedules[index].isOn = false }
+        rests = []; talks = []
+        copies.forgetConsent(replacing: current?.copies)
+        for (id, now) in current?.contexts ?? [:] where now.isPaused { contexts[id, default: ProjectContext()].isPaused = true }
+        for id in contexts.keys { contexts[id]?.forgetConsent(replacing: current?.contexts[id]) }
     }
 
     private enum CodingKeys: String, CodingKey {
-        case trustedFolders, allowsFullAccess, settings, tools, drafts, pinned, tasks, models, pinnedProjects, hiddenProjects, projectNames, fleet, cloud
+        case trustedFolders, allowsFullAccess, settings, tools, drafts, pinned, tasks, models, pinnedProjects, hiddenProjects, projectNames, fleet, cloud, copies, contexts, schedules, marks, talks, rests, steps, uses, keepsAwake
     }
 
     public init(from decoder: any Decoder) throws {
@@ -69,6 +114,15 @@ public struct CommandState: Codable, Equatable, Sendable {
         projectNames = try container.decodeIfPresent([String: String].self, forKey: .projectNames) ?? [:]
         fleet = try container.decodeIfPresent(FleetState.self, forKey: .fleet) ?? FleetState()
         cloud = try container.decodeIfPresent(CloudState.self, forKey: .cloud) ?? CloudState()
+        copies = try container.decodeIfPresent(CopyState.self, forKey: .copies) ?? CopyState()
+        contexts = try container.decodeIfPresent([String: ProjectContext].self, forKey: .contexts) ?? [:]
+        schedules = try container.decodeIfPresent([Schedule].self, forKey: .schedules) ?? []
+        marks = try container.decodeIfPresent([String: WorkMark].self, forKey: .marks) ?? [:]
+        talks = try container.decodeIfPresent([ProjectTalk].self, forKey: .talks) ?? []
+        rests = try container.decodeIfPresent([LimitRest].self, forKey: .rests) ?? []
+        steps = try container.decodeIfPresent([ProjectStep].self, forKey: .steps) ?? []
+        uses = try container.decodeIfPresent([String: CountedUse].self, forKey: .uses) ?? [:]
+        keepsAwake = try container.decodeIfPresent(Bool.self, forKey: .keepsAwake) ?? false
     }
 
     /// How a new session with this tool starts. Full access is never carried
@@ -123,6 +177,32 @@ public struct CommandState: Codable, Equatable, Sendable {
         guard !name.isEmpty else { projectNames[project.rawValue] = nil; return }
         guard projectNames[project.rawValue] != nil || projectNames.count < Self.maximumEntries else { return }
         projectNames[project.rawValue] = name
+    }
+
+    /// What is known about a project. One that has nothing takes no room.
+    public mutating func change(_ project: ProjectID, _ change: (inout ProjectContext) -> Void) {
+        var context = contexts[project.rawValue] ?? ProjectContext()
+        guard contexts[project.rawValue] != nil || contexts.count < Self.maximumEntries else { return }
+        change(&context)
+        context.instructions = String(context.instructions.prefix(ProjectContext.maximumInstructions))
+        contexts[project.rawValue] = context.isEmpty ? nil : context
+    }
+
+    public mutating func count(_ use: CountedUse, of session: String) {
+        uses[session] = use
+        if uses.count > Self.maximumEntries, let oldest = uses.min(by: { $0.value.at < $1.value.at })?.key { uses[oldest] = nil }
+    }
+
+    public mutating func mark(_ session: String, isResolved: Bool, now: Date = Date()) {
+        marks[session] = WorkMark(isResolved: isResolved, at: now)
+        if marks.count > Self.maximumEntries, let oldest = marks.min(by: { $0.value.at < $1.value.at })?.key { marks[oldest] = nil }
+    }
+
+    /// What the owner chose for this project, or else what they used last.
+    public func startSettings(_ provider: AgentProvider, in project: ProjectID?) -> SessionSettings {
+        var settings = project.flatMap { contexts[$0.rawValue]?.settings[provider.rawValue] } ?? startSettings(provider)
+        if settings.level == .full { settings.level = .ask }
+        return settings
     }
 
     public mutating func link(_ session: String, to task: String?) {

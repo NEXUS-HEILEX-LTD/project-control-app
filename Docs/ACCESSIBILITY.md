@@ -70,6 +70,13 @@ The release reviewer must exercise the notarized candidate, not a debug build:
 - Exercise Home with sessions from both tools: the prompt with its project and tool
   choices, the requests that can be answered there, the row menu, the days in the project
   list, and the menu bar count.
+- Talk to the Manager with VoiceOver alone. On an empty page the things to begin with are buttons
+  that put their words into the line. While it works, its steps are read as what they are, and
+  "Writing the plan" while it writes one. The answer is read, and below it each project that it
+  names is a button with the project's name. A line of the app's own says what became of a
+  project, and its "Show it" can be reached. The words "start it" start a plan that waits, or it
+  is read why not. In the sidebar the Manager is read with how it stands: works, has answered,
+  needs you. The same on Home, where a card has the steps and "Open the conversation".
 - Give a command to all projects and follow it with VoiceOver alone: the line says that it
   speaks to all projects; while the Manager thinks, and when its plan is there, that is
   read; each project of the plan is a check box with its name, and what is sent there can be
@@ -113,7 +120,7 @@ The release reviewer must exercise the notarized candidate, not a debug build:
   say whether they are checked, and the first one checks everything shown.
 - Confirm that a project's mark is read as words (its name, what waits, what works)
   and that its ring stands still under Reduce Motion.
-- Exercise task/milestone editors, board/list filters, the Manager's prompt, proposal
+- Exercise task/milestone editors, board/list filters, the prompt under Plans, proposal
   selections, monitoring controls, and history with VoiceOver.
 - Confirm no hidden destructive action can be triggered without its visible
   confirmation and that progress does not trap focus. Task and milestone Delete,

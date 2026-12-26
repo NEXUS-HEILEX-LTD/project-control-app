@@ -32,12 +32,17 @@ public struct CloudRepository: Codable, Equatable, Hashable, Sendable {
     }
 
     public var shown: String { "\(owner)/\(name)" }
-    /// GitHub's own page on which a branch becomes a pull request.
-    public func pullRequestPage(for branch: String) -> URL? {
-        var parts = URLComponents(string: "https://github.com")
-        parts?.path = "/\(owner)/\(name)/compare/\(branch)"
-        parts?.queryItems = [URLQueryItem(name: "expand", value: "1")]
-        return parts?.url
+    /// GitHub's own page on which a branch becomes a pull request, with what the
+    /// owner wrote already. An address cannot be endless.
+    public func pullRequestPage(for branch: String, into base: String? = nil, title: String = "", text: String = "") -> URL? {
+        guard var parts = URLComponents(string: "https://github.com") else { return nil }
+        parts.path = "/\(owner)/\(name)/compare/" + (base.map { $0 + "..." } ?? "") + branch
+        parts.queryItems = [URLQueryItem(name: "expand", value: "1")] + (title.isEmpty ? [] : [URLQueryItem(name: "title", value: String(title.prefix(250)))])
+            + (text.isEmpty ? [] : [URLQueryItem(name: "body", value: String(text.prefix(4_000)))])
+        // GitHub reads a plus sign as a blank.
+        let query = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        parts.percentEncodedQuery = query
+        return parts.url
     }
 }
 
@@ -97,6 +102,8 @@ public struct CloudSession: Codable, Equatable, Identifiable, Sendable {
     public var removed = 0
     /// The last commit that the owner brought home.
     public var homeTip: String?
+    public var homeAt: Date?
+    public var request: PullRequest?
     /// The owner knows that nothing came for so long.
     public var silenceKnownAt: Date?
 
@@ -260,7 +267,10 @@ public struct CloudState: Codable, Equatable, Sendable {
     public mutating func agree(to provider: AgentProvider, _ isAgreed: Bool = true) {
         if isAgreed { agreed.insert(provider.rawValue) } else { agreed.remove(provider.rawValue) }
     }
-    mutating func forgetConsent() { agreed = []; maySendRepository = false }
+    mutating func forgetConsent() {
+        agreed = []; maySendRepository = false
+        for index in sessions.indices { sessions[index].request?.forgetConsent() }
+    }
 
     /// One that may still work, or waits for the owner, is never dropped for
     /// room.

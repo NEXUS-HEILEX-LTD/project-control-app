@@ -60,11 +60,8 @@ struct ProjectPage: View {
     @ObservedObject var sessions: SessionCenter
     @ObservedObject var workspace: WorkspaceModel
     let project: ProjectSnapshot
-    @State private var showsAllSessions = false
     @State private var tool: AgentProvider?
     @State private var editor: PlanningTask?
-
-    static let sessionLimit = 8
 
     init(model: PortfolioModel, project: ProjectSnapshot) {
         self.model = model; self.project = project
@@ -79,11 +76,16 @@ struct ProjectPage: View {
 
     var body: some View {
         TimelineView(.everyMinute) { _ in
-            Page { width in
+            let orders = model.fleet.orders(about: project.id)
+            Page(news: orders.first?.id) { width in
                 if let goal { Text(ApplicationVisibleText.shown(goal)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled).help("The goal of this project") }
+                PauseNotice(model: model, project: project.id)
                 SessionNotice(sessions: sessions)
                 if let failure = item?.repositories.first?.failure { Notice("This repository could not be read: " + RepositoryText.reason(failure)) }
+                ForEach(orders) { OrderCard(order: $0, model: model, hasKey: $0.id == orders.first?.id) }
                 requests
+                ForEach(model.fleet.shown(about: project.id)) { MissionPanel(mission: $0, model: model) }
+                SuggestedSteps(project: project.id, model: model)
                 facts
                 if width >= Metrics.sideColumnFrom {
                     HStack(alignment: .top, spacing: 24) {
@@ -98,10 +100,11 @@ struct ProjectPage: View {
 
     /// What its sessions ask is answered right here.
     @ViewBuilder private var requests: some View {
-        let asking = (item?.goingOn ?? []).compactMap { model.center.session($0.id) }.filter(\.needsOwner)
-        if !asking.isEmpty {
+        let asking = (item?.goingOn ?? []).compactMap { model.center.session($0.id) }.filter(\.needsOwner), talks = model.talks.waiting(in: project.id)
+        if !asking.isEmpty || !talks.isEmpty {
             section {
-                GroupTitle("Needs you", count: asking.count)
+                GroupTitle("Needs you", count: asking.count + talks.count)
+                ForEach(talks) { TalkCard(talk: $0, model: model) }
                 ForEach(asking) { OpenRequest(session: $0, model: model, sessions: sessions, hasKey: $0.id == asking.first?.id, showsProject: false) }
             }
         }
@@ -204,14 +207,13 @@ struct ProjectPage: View {
                         Spacer()
                         Button("Connect them") { Task { await sessions.connect() } }.disabled(!workspace.isReady)
                     }.padding(10)
-                } else if rows.isEmpty { QuietLine(text: "No session has run here yet.", symbol: "text.bubble") }
-                ForEach(showsAllSessions ? rows : Array(rows.prefix(Self.sessionLimit))) {
-                    SessionRow(session: $0, model: model, sessions: sessions, style: .project, isPinned: choices.pinned.contains($0.id))
+                } else if rows.isEmpty {
+                    HStack(spacing: 12) {
+                        QuietLine(text: "No session has run here yet. One can look at the project and propose what to do next.", symbol: "text.bubble")
+                        Button("Suggest what to do next") { model.talks.suggest(in: project.id) }.disabled(!model.center.isOn || model.talks.looker(at: project.id) != nil).padding(.trailing, 10)
+                    }
                 }
-                if rows.count > Self.sessionLimit {
-                    Button(showsAllSessions ? "Show fewer" : "Show all \(rows.count) sessions") { showsAllSessions.toggle() }
-                        .buttonStyle(.link).padding(.vertical, 8)
-                }
+                WorkOverview(records: rows, model: model, sessions: sessions)
             }
             .padding(6).panel()
         }
@@ -248,6 +250,9 @@ struct ProjectPage: View {
         section {
             let open = item?.openTasks ?? []
             GroupTitle(title: "Tasks", count: open.isEmpty ? nil : open.count) {
+                Button { model.talks.suggest(in: project.id) } label: { Image(systemName: "lightbulb") }
+                    .buttonStyle(.borderless).disabled(!model.center.isOn || model.talks.looker(at: project.id) != nil).help("Suggest what to do next: a session looks at the project and changes nothing").accessibilityLabel("Suggest what to do next")
+                    .accessibilityIdentifier("project-control.project.suggest")
                 Button { editor = PlanningTask(projectID: project.id, title: "", status: .todo) } label: { Image(systemName: "plus") }
                     .buttonStyle(.borderless).disabled(!workspace.isReady).help("New task").accessibilityLabel("New task")
                     .accessibilityIdentifier("project-control.project.new-task")
@@ -261,7 +266,11 @@ struct ProjectPage: View {
     }
 
     @ViewBuilder private var checkouts: some View {
-        let repositories = item?.repositories ?? [], outside = repositories.reduce(0) { $0 + $1.outsideWorktreeCount }
+        // Those that sessions work in on branches of their own stand with their
+        // sessions.
+        let repositories = (item?.repositories ?? []).filter { model.copies.copy(in: $0.path) == nil }
+        let own = model.copies.state.copies.count { copy in copy.removedAt == nil && repositories.contains { SessionProjectMatcher.contains(copy.origin, in: $0.path) } }
+        let outside = repositories.reduce(0) { $0 + max(0, $1.outsideWorktreeCount - own) }
         if repositories.count > 1 || outside > 0 {
             section {
                 GroupTitle("Checkouts", count: repositories.count)
@@ -319,6 +328,11 @@ enum TokenText {
     /// 1.6B, 840M, 12K
     static func short(_ tokens: Int64?) -> String {
         tokens.map { $0.formatted(.number.notation(.compactName).precision(.significantDigits(1...3))) } ?? "Unknown"
+    }
+
+    /// What a session has used, for the pointer.
+    static func words(_ use: SessionUse, of who: String = "It has") -> String {
+        "\(who) used \(use.total.formatted()) tokens so far" + (use.cached > 0 ? ". \(use.cached.formatted()) of them were read again from the cache" : "") + (use.written > 0 ? ", and \(use.written.formatted()) were written." : ".")
     }
 
     static func split(_ entities: [TokenUsageEntity]) -> [(provider: AgentProvider, amount: Double)] {

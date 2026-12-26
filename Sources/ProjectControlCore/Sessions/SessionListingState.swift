@@ -103,10 +103,12 @@ public struct SessionProjectMatcher: Sendable {
     private let byFingerprint: [String: Set<ProjectID>]
     private let names: [(name: String, project: ProjectID)]
     private let ownerFolders: [String]
+    private let origins: CopyOrigins
 
+    /// `origins`: a session in a copy belongs to the project it was made from.
     public init(projects: [ProjectSnapshot], workspaces: [PersistedWorkspaceIdentity],
-                aliases: [ProjectCanonicalAlias] = [], state: SessionListingState, ownerFolders: [String] = []) {
-        self.ownerFolders = ownerFolders
+                aliases: [ProjectCanonicalAlias] = [], state: SessionListingState, ownerFolders: [String] = [], origins: CopyOrigins = CopyOrigins()) {
+        self.ownerFolders = ownerFolders; self.origins = origins
         let registry = IdentityRegistry(aliases: aliases)
         let known = Set(projects.map(\.id))
         func current(_ id: ProjectID) -> ProjectID? {
@@ -135,16 +137,17 @@ public struct SessionProjectMatcher: Sendable {
 
     public func project(for session: AgentSessionRecord) -> ProjectID? {
         if let chosen = sessionProjects[session.id] { return chosen }
-        if let chosen = chosenFolders.first(where: { Self.contains(session.folder, in: $0.path) }) { return chosen.project }
-        if let folder = projectFolders.first(where: { Self.contains(session.folder, in: $0.path) }) { return folder.project }
+        let place = origins.origin(of: session.folder)
+        if let chosen = chosenFolders.first(where: { Self.contains(place, in: $0.path) }) { return chosen.project }
+        if let folder = projectFolders.first(where: { Self.contains(place, in: $0.path) }) { return folder.project }
         if let origin = session.originURL {
             let candidates = GitClient.originFingerprints(origin).reduce(into: Set<ProjectID>()) {
                 $0.formUnion(byFingerprint[$1] ?? [])
             }
             if candidates.count == 1 { return candidates.first }
         }
-        guard !ownerFolders.contains(where: { Self.contains($0, in: session.folder) }) else { return nil }
-        let inside = Set(projectFolders.filter { Self.contains($0.path, in: session.folder) }.map(\.project))
+        guard !ownerFolders.contains(where: { Self.contains($0, in: place) }) else { return nil }
+        let inside = Set(projectFolders.filter { Self.contains($0.path, in: place) }.map(\.project))
         return inside.count == 1 ? inside.first : nil
     }
 

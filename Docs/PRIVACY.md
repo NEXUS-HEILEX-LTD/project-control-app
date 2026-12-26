@@ -15,18 +15,20 @@ exports only sessions inside approved folders and never copies transcript text.
 Tokens are counted only in a build with the token companion, and only after the owner
 turned it on; see [Token counting](#token-counting). The app's own HTTP client contacts
 nothing but that companion, on this Mac; the two tools contact their providers and the
-servers their own configuration names. Git
-contacts GitHub only for projects with a session in the cloud; see
-[Sessions in the cloud](#sessions-in-the-cloud).
+servers their own configuration names. The owner's own Git and GitHub's program `gh` contact
+GitHub only for projects with a session in the cloud or a pull request; see
+[Sessions in the cloud](#sessions-in-the-cloud) and [Pull requests](#pull-requests).
 
 `Resources/PrivacyInfo.xcprivacy` declares:
 
 - tracking disabled and no tracking domains;
 - one collected data type, Other User Content, for app functionality, linked to
   the owner's provider account and never used for tracking. It covers the
-  prompts, pictures, and project context the owner chooses to send. This happens
+  prompts, pictures, and project context the owner chooses to send, and the branches and
+  pull requests that they send to GitHub. This happens
   only while work in sessions is on and only through the provider's own
-  installed tool. Project Control has no server and receives nothing itself;
+  installed tool, or the owner's Git and `gh`. Project Control has no server and receives
+  nothing itself;
 - required-reason APIs:
   - file timestamps, under C617.1 and 3B52.1. Reason C617.1 covers the app's
     own data and temporary files. Reason 3B52.1 covers approved folders,
@@ -99,17 +101,36 @@ Project Control runs the installed tools for the sessions the owner works in.
   conversation's text into a prompt for the other provider, which the owner reads and
   sends. While the owner types, Claude Code may already start for that session; it gets
   nothing before the prompt is sent.
-- **Commands to all projects.** The question to the Manager goes to the provider of one
-  tool. It has the owner's words, the last three commands with their answers, and for every
-  project that is not hidden: its name and, where that differs, its folder's name, its
-  branch, up to three version tags, the number of uncommitted files, up to four commit
-  subjects, up to 30 names of files at the top of its folder, its goal, stage, and open
-  tasks, the titles of up to four of its sessions, and how the last command ended there. No
-  path and no content of a file is among them. "What the Manager was told" shows the whole
-  text. Then each project of the plan gets a prompt with the owner's words, what the Manager
-  wrote, and fixed rules, through the tool chosen for it, and further short prompts until it
-  is done, for at most the chosen number of rounds. Where plans start without being shown,
-  commit subjects and file names go along only from folders the owner trusts.
+- **What every session of a project is told.** The owner's instructions for the project, what
+  its sessions remember, and the paths of further folders that they allowed go to the provider
+  with the first prompt of each new session, and with them a few rules: how a session proposes
+  something to remember or to do next, and how it asks another project. The Setup page of the
+  project shows the whole text.
+- **Between projects.** A question that a session asks another project, and the answer, are sent
+  to the provider of the session that gets them, and say which project and which session they
+  come from. That happens when the owner lets the question through, or without asking where
+  they always allow it for these two projects.
+- **At set times.** A scheduled prompt goes out like one that the owner sends, while the app is
+  open. So does "Go on" to a session that waited until a plan opens again.
+- **The Manager.** What the owner writes to it goes to the provider of the tool that it thinks
+  with. Along with every message go facts about each project that is not hidden: its name, the
+  path of its folder, its branch, up to three version tags, the number of uncommitted files, up
+  to four commit subjects, up to 30 names of files at the top of its folder, its goal, stage,
+  and open tasks, the titles of up to four of its sessions, and how the last command ended
+  there; also what happened since the last message, how many folders without a project lie
+  beside them, and in a new conversation up to three earlier questions with their answers.
+  "What the Manager was told" shows the whole text. Then the Manager searches and opens files
+  in those folders to answer, and what it opens goes to the same provider. It reaches no other
+  folder. Files that hold keys as a rule, such as `.env`, `*.pem`, and `id_rsa`, stay closed to
+  it, by their names. The Manager of one project reads only in that one, and is told more about
+  it, and nothing about the others: up to 20 commit subjects, 100 names of files, 60 tasks, and
+  the titles of 40 sessions, with the commits and the pull requests of their branches; also its
+  instructions, and what its sessions remember.
+- **Commands to all projects.** Each project of the plan gets a prompt with the owner's words,
+  what the Manager wrote, and fixed rules, through the tool chosen for it, and further short
+  prompts until it is done, for at most the chosen number of rounds. Where plans start without
+  being shown, the Manager reads only in folders the owner trusts, and is told commit subjects and
+  names of files only from these.
 - **Commands of the owner.** What the owner types after `!` runs in their login shell, with
   their start files and environment, as in a new Terminal window. Nothing is sent when it
   runs. What it prints stays in memory; of a very long output the first 16 KiB and the last
@@ -175,6 +196,30 @@ Where it is allowed:
 "Take it off the list" removes a session here. What the maker keeps of it, and the branch on
 GitHub, are removed there. [Sessions in the cloud](CLOUD_SESSIONS.md) has the details.
 
+## Pull requests
+
+Nothing gets to GitHub from this Mac before the owner has pressed "Open it" for a pull request.
+The window shows what will stand there, and in which repository. From then on:
+
+- **The branch** goes there with the owner's own Git: its commits with the names and addresses
+  in them, and all commits below it that GitHub does not have yet. The window says how many of
+  those there are. Later commits go when the owner sends them, or by themselves where they told
+  the pull request to repair itself.
+- **The title and the text** go there as the owner leaves them. The app drafts both from the
+  last words of the session.
+- **Everyone who may read the repository** can read all of that. In a public repository that is
+  everybody.
+- **GitHub is asked** how the pull request stands, through `gh` and the owner's sign-in there:
+  every 20 seconds while the owner looks at it, once a minute while checks run or where it may
+  repair itself, otherwise every five minutes, and not after it is merged or closed. The app
+  does not see the sign-in.
+- **What comes back** is shown and kept in memory: remarks with the names of their writers, and
+  the names of the checks. What a failed check printed is read when a session is to repair it.
+  That, and the remarks, then go to the provider of the session.
+
+Whoever a commit is by, its author is what the owner's Git says. Where Git knows no name, the
+app asks for one, keeps it in its encrypted database, and leaves Git's settings alone.
+
 ## Token counting
 
 Only a build with the token companion can count tokens. The companion is a separate program
@@ -207,19 +252,31 @@ The local SQLite store can contain:
 - freshness and retention settings;
 - choices about the session list, without titles, and folders without Git that the
   owner added as projects;
+- for each project what the owner set up: the instructions, what its sessions remember and
+  propose, further folders, how sessions start, whether it is paused, and which projects may
+  write to it without a question;
+- up to 100 scheduled prompts with their times, up to 200 proposals for what to do next, and up
+  to 200 questions between projects with their answers;
+- up to 1,000 branches that were made for sessions: their folders, the session's title and the
+  tool's ID, the commit they began with, and of their pull request the number, title, checks
+  that failed, and how it stands; also the name and address for commits, where Git had none;
+- the number of tokens that up to 2,000 sessions have used here, with their titles;
 - choices about sessions: trusted folders, whether full access is allowed, the last model
   and permission level per tool, the models a tool offers, pinned sessions, which task a
   session was started for, and text typed but not sent (at most 60 of them);
 - which projects are pinned or hidden, and the names the owner gave them;
 - the last 12 commands to all projects: the owner's words, what the Manager answered, the
   projects with their folders, the prompt that goes out next, the tool's ID of each session,
-  and the few words with which it said how far it is; also the last six commands with their
-  answers, and how such commands are carried out;
+  and the few words with which it said how far it is; also how such commands are carried out;
+- of the last 12 conversations with each Manager, the title, the tool and its ID for it, when it was
+  used, how many tokens, the folders it could read in that the owner did not trust, and up to 200
+  lines that the app wrote there, such as that a project is done; also the last six questions to
+  each Manager with their answers. The conversations themselves lie in the tools' own stores;
 - up to 400 sessions in the cloud: the project's folder and its repository on GitHub, the
   title, the branch, the tool's ID, how it stands with its last words, and when; also which
   tools may use their cloud, and whether Claude Code may send a repository there;
 - that a session worked on a project, when, and how it ended, under a hashed ID;
-- plans, tasks, proposals, the owner's recent decisions, Manager conversations with their
+- plans, tasks, proposals, the owner's recent decisions, conversations under Plans with their
   native bindings, connection preferences, and cached usage metadata.
 
 The app stores its 32-byte database encryption key separately in macOS Keychain
@@ -246,8 +303,8 @@ and structural columns such as opaque IDs, timestamps, revisions, dirty
 fingerprints, status/trust/kind values, and counts.
 
 Raw transcript content has no passive provider-import representation; those
-identifiers remain hashed. The encrypted checkpoint retains the Manager's
-conversations with their exact native IDs, and those that an earlier version of
+identifiers remain hashed. The encrypted checkpoint retains the conversations
+under Plans with their exact native IDs, and those that an earlier version of
 Project Control stored for its own coding runs. Diagnostics can include provider
 messages and paths in the private UI and checkpoint. They never enter public MCP
 or the support diagnostic allowlist.
@@ -306,7 +363,9 @@ upgrade from checkpoint schema version 1, the automatic pre-upgrade backups in
 `Backups/`; the snapshot directory contains the empty portfolio planning
 workspace. Quit the app and
 its owned monitor before removal. The conversations of your sessions are not in either:
-they stay with Codex and Claude Code.
+they stay with Codex and Claude Code. The folders of sessions with a branch of their own lie in
+`~/.project-control/copies`. They can hold work that is nowhere else, so take it in or throw it
+away in the app first; `git worktree list` in a project names those that are left.
 Use Keychain Access to delete only generic-password items whose service is
 `app.projectcontrol.local.persistence`: the exact primary account
 `default-encryption-key` and any accounts beginning with the exact prefix

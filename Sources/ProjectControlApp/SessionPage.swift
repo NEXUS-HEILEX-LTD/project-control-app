@@ -142,9 +142,13 @@ struct SessionPage: View {
             else if isElsewhere, let listed { ElsewhereBar(session: session, record: listed, model: model, sessions: sessions, center: center) }
             else {
                 if let step = planLine { step }
+                let copy = model.copies.copy(in: session.folder)
+                BesideSession(session: session, model: model)
                 PartStrip(session: session, model: model)
                 if !session.isWorking, !session.hasRequest { TaskStrip(session: session, model: model) }
-                Composer(draft: session.draft, center: center, handle: handle, chips: session.isUntold && !session.draft.isShell ? AnyView(Group { toolChip; CloudChip(cloud: model.cloud, session: session) }) : nil) { context }
+                if let copy, copy.isThere { WorkBar(copy: copy, session: session, model: model) }
+                if let copy, !copy.isThere { GoneBar(copy: copy, copies: model.copies) }
+                else { Composer(draft: session.draft, center: center, handle: handle, chips: session.isUntold && !session.draft.isShell ? AnyView(Group { toolChip; PlaceChip(model: model, session: session) }) : nil) { context } }
             }
         }
         .modifier(Docked())
@@ -191,7 +195,7 @@ struct SessionPage: View {
 
     private var context: ComposerContext {
         ComposerContext(provider: session.provider, folder: session.folder, settings: session.settings, commands: session.commands + [SignIn.command], appCommands: { commands },
-            models: center.models(session.provider), toolModel: session.toolModel, toolEffort: session.toolEffort, context: session.context,
+            models: center.models(session.provider), toolModel: session.toolModel, toolEffort: session.toolEffort, context: session.context, use: session.use,
             isWorking: session.isWorking, placeholder: placeholder, history: { session.prompts }, recent: { center.typedPrompts.map(\.text) }, allowsFullAccess: center.allowsFullAccess,
             shell: .init(root: session.folder, folder: session.shell.folder(from: session.folder), history: center.ranCommands),
             runs: session.untold, share: { session.shell.share($0, $1) },
@@ -332,8 +336,10 @@ private struct ElsewhereBar: View {
     let center: CommandCenter
     @State private var isMoving = false
     @State private var isAsking = false
+    /// The app that its window belongs to, or what stands between the two.
+    @State private var host: String?
 
-    private var place: String { record.isBackground ? "in the background" : (session.provider == .codex ? "in Codex" : "in Terminal") }
+    private var place: String { record.isBackground ? "in the background" : "in " + (host ?? (session.provider == .codex ? "Codex" : "Terminal")) }
     private var state: String {
         switch record.activity {
         case .working: "It is working \(place)."
@@ -369,6 +375,10 @@ private struct ElsewhereBar: View {
             }
         }
         .padding(14).panel(radius: 16)
+        .task(id: record.processID) {
+            let found = record.isBackground ? nil : record.processID.flatMap { SessionHost.of($0) }
+            host = found?.app.map { ApplicationVisibleText.shown($0.name) } ?? found?.between?.rawValue
+        }
         .confirmationDialog("Stop its work and move it here?", isPresented: $isAsking, titleVisibility: .visible) {
             Button("Stop and move") { move() }
             Button("Cancel", role: .cancel) {}

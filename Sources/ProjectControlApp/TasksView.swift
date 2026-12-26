@@ -52,6 +52,7 @@ struct WorkView: View {
             } else if tasks.isEmpty {
                 empty("No matching tasks", "Change the search or the filter.")
             } else if isBoard { board(width) } else { list }
+            if !isBoard, !workspace.projects.isEmpty, search.isEmpty { ScheduleSection(model: model, project: projectID) }
         }
         .searchable(text: $search, prompt: "Search tasks").searchFocused($isSearching)
         .onChange(of: model.searchCount) { isSearching = true }

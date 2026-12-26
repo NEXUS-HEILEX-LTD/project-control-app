@@ -1,6 +1,7 @@
 import Foundation
 
-/// What is changed in a folder since its last commit, whoever changed it.
+/// What is changed in a folder since its last commit, or since an earlier one,
+/// whoever changed it.
 public struct WorkingChanges: Equatable, Sendable {
     public struct File: Equatable, Sendable, Identifiable {
         /// From the top of the repository.
@@ -24,8 +25,10 @@ public struct WorkingChanges: Equatable, Sendable {
     public var files: [File]
     /// Whether there are more than were read.
     public var isCut: Bool
-    public init(root: String, branch: String? = nil, files: [File] = [], isCut: Bool = false) {
-        self.root = root; self.branch = branch; self.files = files; self.isCut = isCut
+    /// The commit it is compared with. Nil: the last one.
+    public var since: String?
+    public init(root: String, branch: String? = nil, files: [File] = [], isCut: Bool = false, since: String? = nil) {
+        self.root = root; self.branch = branch; self.files = files; self.isCut = isCut; self.since = since
     }
     public var added: Int { files.compactMap(\.added).reduce(0, +) }
     public var removed: Int { files.compactMap(\.removed).reduce(0, +) }
@@ -38,16 +41,27 @@ extension GitClient {
     private static let emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
     private static let maximumCountedBytes = 1 << 20
 
-    /// Nil when the folder is not in a Git repository.
-    public func workingChanges(in folder: URL) async throws -> WorkingChanges? {
+    /// The owner's own list of names that Git leaves out in every project.
+    public static func ignoreList(in folder: String, environment: [String: String]) async -> String? { await OwnGit(folder: folder, environment: environment).ignoreList() }
+
+    /// Nil when the folder is not in a Git repository. With `commit` it is all
+    /// that came since that one, committed or not. `list`: the owner's own names
+    /// that are left out.
+    public func workingChanges(in folder: URL, since commit: String? = nil, ignoring list: String? = nil) async throws -> WorkingChanges? {
         guard let root = try? await optionalText(command: ["rev-parse", "--show-toplevel"], in: folder, acceptedFailureStatuses: [128], configurationOverrides: []),
               root.hasPrefix("/") else { return nil }
         let top = URL(fileURLWithPath: root, isDirectory: true)
-        let overrides = try await neutralizingFilterConfiguration(in: top)
+        let overrides = try await neutralizingFilterConfiguration(in: top) + Self.leavingOut(list)
         let status = try await run(["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"], in: top, configurationOverrides: overrides)
         var changes = Self.workingChanges(fromStatus: status.stdout, root: root)
         changes.isCut = status.stdoutWasTruncated
-        let base = await base(in: top, overrides)
+        if let commit, CloudGit.isCommit(commit[...]) {
+            let names = try await run(["diff", "--name-status", "-z", "-M", "--no-ext-diff", "--no-textconv", commit, "--"], in: top, configurationOverrides: overrides)
+            changes.files = Self.files(fromNames: names.stdout) + changes.files.filter(\.isUntracked)
+            changes.files.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+            changes.isCut = changes.isCut || names.stdoutWasTruncated; changes.since = commit
+        }
+        let base = await base(in: top, overrides, changes.since)
         if let numbers = try? await run(["diff", "--numstat", "-z", "-M", "--no-ext-diff", "--no-textconv", base], in: top, configurationOverrides: overrides) {
             let counts = Self.counts(fromNumbers: numbers.stdout)
             for index in changes.files.indices {
@@ -63,7 +77,9 @@ extension GitClient {
         return changes
     }
 
-    /// The change of one file since the last commit.
+    static func leavingOut(_ list: String?) -> [String] { list.map { ["core.excludesFile=" + $0] } ?? [] }
+
+    /// The change of one file since what the others are compared with.
     public func workingDiff(of file: WorkingChanges.File, in changes: WorkingChanges) async throws -> FileChange {
         let top = URL(fileURLWithPath: changes.root, isDirectory: true)
         if file.isUntracked {
@@ -72,12 +88,13 @@ extension GitClient {
         }
         let overrides = try await neutralizingFilterConfiguration(in: top)
         let names = [file.movedFrom, file.path].compactMap { $0 }.map { ":(top,literal)" + $0 }
-        let output = try await run(["diff", "-M", "--no-color", "--no-ext-diff", "--no-textconv", await base(in: top, overrides), "--"] + names, in: top, configurationOverrides: overrides)
+        let output = try await run(["diff", "-M", "--no-color", "--no-ext-diff", "--no-textconv", await base(in: top, overrides, changes.since), "--"] + names, in: top, configurationOverrides: overrides)
         return FileChange(path: file.path, kind: file.kind, diff: String(decoding: output.stdout, as: UTF8.self), movedTo: nil)
     }
 
     /// What to compare with: the last commit, or nothing before the first one.
-    private func base(in top: URL, _ overrides: [String]) async -> String {
+    private func base(in top: URL, _ overrides: [String], _ commit: String?) async -> String {
+        if let commit { return commit }
         let head = try? await optionalText(command: ["rev-parse", "--verify", "--quiet", "HEAD"], in: top, acceptedFailureStatuses: [1, 128], configurationOverrides: overrides)
         return head == nil ? Self.emptyTree : "HEAD"
     }
@@ -118,6 +135,16 @@ extension GitClient {
         }
         changes.files.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
         return changes
+    }
+
+    /// `A`, `M`, `D` with one name each, and `R100` with the old and the new one.
+    static func files(fromNames output: Data) -> [WorkingChanges.File] {
+        var files: [WorkingChanges.File] = [], records = output.split(separator: 0, omittingEmptySubsequences: true).map { String(decoding: $0, as: UTF8.self) }.makeIterator()
+        while let state = records.next(), let path = records.next() {
+            if state.hasPrefix("R") || state.hasPrefix("C") { if let now = records.next() { files.append(.init(path: now, kind: state.hasPrefix("R") ? .moved : .added, movedFrom: path)) } }
+            else { files.append(.init(path: path, kind: kind(state[...]))) }
+        }
+        return files
     }
 
     private static func kind(_ state: Substring) -> FileChange.Kind {

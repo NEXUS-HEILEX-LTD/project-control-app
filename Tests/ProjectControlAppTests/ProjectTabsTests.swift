@@ -77,9 +77,9 @@ struct ProjectTabsTests {
         model.moveTab(by: 1)
         #expect(model.openSession == nil && model.place == .page(.home))
         model.show(atlas)
-        var seen: [String?] = []
-        for _ in 0..<4 { model.moveTab(by: 1); seen.append(model.openSession?.title) }
-        #expect(seen == ["One", "Two", nil, "One"] && model.place == .project(atlas))
+        var seen: [String] = []
+        for _ in 0..<5 { model.moveTab(by: 1); seen.append(model.openSession?.title ?? "\(model.projectPart)") }
+        #expect(seen == ["manager", "One", "Two", "overview", "manager"] && model.place == .project(atlas))
         model.moveTab(by: -1); model.moveTab(by: -1)
         #expect(model.openSession?.title == "Two")
         // A folder outside every project has its sessions, and no page.
@@ -126,10 +126,10 @@ struct ProjectTabsTests {
         model.go(to: .project(atlas), in: list)
         #expect(model.openSession === session)
         // Leaving it for the project's page is a choice as well.
-        model.showEvidence(of: atlas)
-        #expect(model.openSession == nil && model.showsEvidence)
+        model.show(atlas, .evidence)
+        #expect(model.openSession == nil && model.projectPart == .evidence)
         model.go(to: .project(harbor), in: list); model.go(to: .project(atlas), in: list)
-        #expect(model.openSession == nil && !model.showsEvidence && model.place == .project(atlas))
+        #expect(model.openSession == nil && model.projectPart == .overview && model.place == .project(atlas))
         model.goBack()
         #expect(model.place == .page(.projects) && !model.canGoBack)
         await model.center.shutdown()

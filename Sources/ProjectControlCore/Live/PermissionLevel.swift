@@ -74,11 +74,11 @@ public enum PermissionLevel: String, Codable, CaseIterable, Sendable, Identifiab
         }
     }
 
-    func codexSandboxPolicy(folder: String) -> RuntimeJSON {
+    func codexSandboxPolicy(folder: String, others: [String] = []) -> RuntimeJSON {
         switch codexAccess.sandbox {
         case "danger-full-access": .object(["type": .string("dangerFullAccess")])
         case "workspace-write":
-            .object(["type": .string("workspaceWrite"), "writableRoots": .array([.string(folder)]), "networkAccess": .bool(false)])
+            .object(["type": .string("workspaceWrite"), "writableRoots": .array(([folder] + others).map(RuntimeJSON.string)), "networkAccess": .bool(false)])
         default: .object(["type": .string("readOnly"), "networkAccess": .bool(false)])
         }
     }

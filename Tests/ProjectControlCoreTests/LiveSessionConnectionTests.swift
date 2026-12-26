@@ -122,6 +122,116 @@ struct LiveSessionConnectionTests {
         await session.close(); await hub.close()
     }
 
+    // MARK: A session that only reads
+
+    @Test("A session that only reads has the tools for it and the named folders, asks for nothing more, and does not show what the app tells it", arguments: AgentProvider.allCases)
+    func reading(provider: AgentProvider) async throws {
+        let place = try Place(); defer { place.remove() }
+        let folders = ["atlas", "harbor"].map { place.folder.appendingPathComponent($0).path }
+        for folder in folders {
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            try Data("Tide tables.\n".utf8).write(to: URL(fileURLWithPath: folder + "/README.md"))
+        }
+        func facts(_ folder: String) -> String { #"Facts\#n[{"id":"p1","name":"atlas","versions":[],"reads":"\#(folder)"}]"# }
+        // Whatever the settings say about permissions and other folders does not count.
+        func only(_ target: inout SessionTarget) {
+            target.reading = [folders[0], "/not/there"]; target.settings.level = .full; target.allowsFullAccess = true; target.folders = [folders[1]]; target.instructions = "You are the Manager."
+        }
+        // The owner's own settings are left out, but not their model.
+        try FileManager.default.createDirectory(at: place.home, withIntermediateDirectories: true)
+        try Data(#"{"model":"own-model","permissions":{"allow":["Bash(*)"]}}"#.utf8).write(to: place.home.appendingPathComponent("settings.json"))
+        let session: any SessionConnection, watch: Watch, hub: CodexHub?
+        if provider == .claude { let (made, its) = claude(place, only); (session, watch, hub) = (made, its, nil) }
+        else { let (service, made, its) = codex(place, only); (session, watch, hub) = (made, its, service) }
+
+        try await session.prepare()
+        await session.send(SessionPrompt(text: "Which have to do with tide tables?", facts: facts(folders[0])))
+        #expect(await eventually { await watch.isDone(.finished) })
+        #expect(await watch.prompts.map(\.text) == ["Which have to do with tide tables?"])
+        #expect(await watch.prompts.map(\.delivery) == [.sent])
+        #expect(await watch.steps.map(\.kind) == [.search, .read])
+        #expect(await watch.answers.last?.contains("**atlas**: `README.md`") == true)
+        #expect(await eventually { await watch.commands.map(\.name).first == "compact" })
+        #expect(place.heard("asked").first?["prompt"].stringValue?.hasPrefix("<project-control-facts>\nFacts\n") == true && !place.heard("asked").isEmpty)
+
+        // Another folder counts from the next message on. The stand-in would not
+        // take a folder that it was not given.
+        await session.read(in: [folders[1]])
+        try await session.change(SessionSettings(model: "fixture-model", level: .full))
+        await session.send(SessionPrompt(text: "permission", facts: facts(folders[1])))
+        #expect(await eventually { await watch.isDone(.finished, .finished) })
+        #expect(await watch.answers.last == "Then without it.")
+        #expect(await watch.requests.isEmpty)
+        await session.send(SessionPrompt(text: "How many are there?", facts: facts(folders[1])))
+        #expect(await eventually { await watch.isDone(turns: 3) })
+        #expect(await watch.answers.last == "1 projects.")
+        try await session.change(SessionSettings(level: .full))
+
+        if provider == .claude {
+            let starts = place.heard("start").map { ($0["args"].arrayValue ?? []).compactMap(\.stringValue) }
+            func value(_ arguments: [String], _ name: String) -> String? { arguments.firstIndex(of: name).map { arguments[$0 + 1] } }
+            for arguments in starts {
+                #expect(value(arguments, "--tools") == "Read,Grep,Glob" && value(arguments, "--disallowedTools") == "mcp__*" && value(arguments, "--mcp-config") == #"{"mcpServers":{}}"#)
+                #expect(value(arguments, "--permission-mode") == "default" && value(arguments, "--permission-prompts") == "none" && arguments.contains("--restricted") && arguments.contains("--strict-mcp-config"))
+                for name in ["--permission-prompt-tool", "--allow-dangerously-skip-permissions", "--setting-sources", "--add-dir"] { #expect(!arguments.contains(name), "\(name)") }
+            }
+            let rules = try starts.map { try RuntimeJSON.parse(Data(try #require(value($0, "--settings")).utf8)) }
+            // One that is gone would keep it from starting.
+            #expect(rules.map { ($0["permissions"]["additionalDirectories"].arrayValue ?? []).compactMap(\.stringValue) } == [[folders[0]], [folders[1]]])
+            #expect(!rules.contains { $0["disableAllHooks"].boolValue != true || $0["permissions"]["deny"].arrayValue?.contains(.string("Read(//**/*.pem)")) != true || $0["permissions"]["allow"] != .null })
+            #expect(value(starts[1], "--resume") == value(starts[0], "--session-id"))
+            #expect(starts.map { value($0, "--model") } == ["own-model", "fixture-model"])
+            #expect(place.heard("to the Manager").map { $0["request"] }.last { $0["subtype"].stringValue == "set_model" }?["model"].stringValue == "own-model")
+        } else {
+            let told = place.heard("to the Manager"), start = try #require(told.first { $0["method"].stringValue == "thread/start" })["params"]
+            #expect(start["sandbox"] == .null && start["approvalPolicy"].stringValue == "never" && start["permissions"].stringValue == "project_control_reading")
+            #expect(start["config"]["mcp_servers.files.enabled"].boolValue == false && start["developerInstructions"].stringValue == "You are the Manager.")
+            let rules = start["config"]["permissions"]["project_control_reading"]
+            #expect(rules["network"]["enabled"].boolValue == false && rules["filesystem"][":workspace_roots"] == .object([".": .string("read")]) && rules["filesystem"]["/"]["**/.env"].stringValue == "deny")
+            #expect(!rules.compactText.contains("write") && rules["filesystem"][":tmpdir"].stringValue == "deny" && rules["filesystem"][":slash_tmp"].stringValue == "deny")
+            let turns = told.filter { $0["method"].stringValue == "turn/start" }.map { $0["params"] }
+            #expect(turns.map { ($0["runtimeWorkspaceRoots"].arrayValue ?? []).compactMap(\.stringValue).dropFirst().first } == [folders[0], folders[1], folders[1]])
+            #expect(!turns.contains { $0["sandboxPolicy"] != .null || $0["approvalPolicy"].stringValue != "never" || $0["collaborationMode"]["mode"].stringValue == "plan" })
+        }
+        await session.close(); await hub?.close()
+    }
+
+    @Test("Of Claude Code's own settings only the name of a model is taken")
+    func ownModel() throws {
+        let place = try Place(); defer { place.remove() }
+        let file = place.home.appendingPathComponent("settings.json")
+        try FileManager.default.createDirectory(at: place.home, withIntermediateDirectories: true)
+        #expect(ReadingOnly.claudeModel(home: place.home) == nil)
+        for (settings, model) in [(#"{"model":"opus[1m]"}"#, "opus[1m]"), (#"{"model":"claude-opus-5-6"}"#, "claude-opus-5-6"), (#"{"model":"vendor.model/v1:0"}"#, "vendor.model/v1:0"),
+                                  (#"{"model":"default"}"#, nil), (#"{"model":""}"#, nil), (#"{"model":"--settings"}"#, nil), (#"{"model":"a b"}"#, nil), (#"{"model":5}"#, nil), ("{", nil), ("{}", nil)] as [(String, String?)] {
+            try Data(settings.utf8).write(to: file)
+            #expect(ReadingOnly.claudeModel(home: place.home) == model, "\(settings)")
+        }
+        // Many keep their settings elsewhere, with a link to them.
+        let real = place.folder.appendingPathComponent("mine.json")
+        try Data(#"{"model":"haiku"}"#.utf8).write(to: real)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: real)
+        #expect(ReadingOnly.claudeModel(home: place.home) == "haiku")
+    }
+
+    @Test("A Codex that does not say that it keeps to reading gets no word of the owner's")
+    func unkept() async throws {
+        let place = try Place(); defer { place.remove() }
+        let (hub, session, watch) = codex(place, extra: ["FIXTURE_OLD_CODEX": "1"]) { $0.reading = [] }
+        await session.send(SessionPrompt(text: "How many are there?", facts: "[]"))
+        @Sendable func reason(_ watch: Watch) async -> String { if case let .failed(reason)? = await watch.prompts.first?.delivery { reason } else { "" } }
+        #expect(await eventually { await reason(watch).contains("cannot be kept to reading in your projects") })
+        #expect(await watch.phase == .idle)
+        #expect(!place.heard("to the Manager").contains { $0["method"].stringValue == "turn/start" })
+        await session.close(); await hub.close()
+
+        let (later, reads, seen) = codex(place) { $0.reading = [] }
+        await reads.send(SessionPrompt(text: "/review"))
+        #expect(await eventually { await reason(seen).contains("no changes to review here") })
+        await reads.close(); await later.close()
+    }
+
     // MARK: Claude Code
 
     @Test("A prompt to Claude Code shows at once, is confirmed, and its answer streams in once")

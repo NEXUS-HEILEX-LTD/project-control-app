@@ -43,6 +43,11 @@ CI runs a 50-repository smoke. The scheduled/manual soak workflow runs the
 500-repository, ten-iteration release profile. The soak workflow uploads the
 complete evidence bundle for every successful run.
 
+In a private repository GitHub bills macOS runners, so CI and the scheduled soak are skipped
+there. Start either by hand under Actions with Run workflow (or `gh workflow run ci.yml` or
+`gh workflow run soak.yml`), or set the repository variable `CI_IN_PRIVATE` to `true` to have
+both run by themselves.
+
 ## Many sessions at once
 
 A command to all projects starts as many sessions as `MacRoom` allows: one for each 400 MB

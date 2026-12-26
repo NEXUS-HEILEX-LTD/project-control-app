@@ -76,7 +76,7 @@ extension AppCommand {
     static func settings(_ context: ComposerContext) -> [AppCommand] {
         func change(_ edit: @escaping (inout SessionSettings) -> Void) -> @MainActor () -> Void { { var next = context.settings; edit(&next); context.change(next) } }
         let levels = PermissionLevel.allCases.filter { $0 != .full || context.allowsFullAccess || context.settings.level == .full }
-        var commands = [
+        var commands = context.isManager ? [] : [
             AppCommand(name: "permissions", aliases: ["approvals"], detail: "How freely it works", argument: "[level]", yields: false,
                 choices: { levels.map { level in item(level.rawValue, level.title, level.explanation(context.provider), .symbol(LevelMenu.symbol(level)), words: level.rawValue, isOn: level == context.settings.level, change { $0.level = level }) } },
                 run: { .refused($0.isEmpty ? "Choose one from the list." : "The levels are " + levels.map(\.title).joined(separator: ", ") + ".") }),
@@ -138,6 +138,31 @@ extension AppCommand {
                 model.show(model.center.begin(task, with: tool, in: folder))
                 return .done
             })
+        }
+        commands.append(AppCommand(name: "later", aliases: ["schedule", "routine", "every"], detail: "Runs a prompt at another time, once or again and again", argument: "[prompt]") { prompt in
+            guard workspace.isReady else { return .refused("The app is still starting.") }
+            model.routines.editing = model.routines.draft(for: project, prompt)
+            return .done
+        })
+        if let project, let name {
+            let isPaused = model.center.isPaused(project)
+            commands += [
+                AppCommand(name: "remember", detail: "Something that every new session of \(name) should know", argument: "<one sentence>") { text in
+                    guard !text.isEmpty else { model.show(project, .setup); return .done }
+                    model.center.setUp(project) { $0.add(text) }
+                    return .told("Every new session of \(name) gets this.")
+                },
+                AppCommand(name: "setup", aliases: ["instructions"], detail: "What sessions of \(name) are told and start with") { _ in model.show(project, .setup); return .done },
+                AppCommand(name: "suggest", aliases: ["ideas"], detail: "A session looks at \(name) and proposes what to do next") { _ in
+                    guard model.talks.suggest(in: project) != nil else { return .refused("Allow Project Control to run Codex and Claude Code first.") }
+                    model.show(project)
+                    return .done
+                },
+                AppCommand(name: "pause", detail: isPaused ? "Lets \(name) go on" : "Stops what works in \(name), and lets nothing begin there by itself") { _ in
+                    isPaused ? model.routines.resume(project) : model.routines.pause(project)
+                    return .told(isPaused ? "\(name) goes on." : "\(name) is paused. /pause lets it go on.")
+                }
+            ]
         }
         if let folder {
             commands.append(AppCommand(name: "open", aliases: ["terminal", "finder", "editor", "ide"], detail: "Opens the folder in another app", argument: "[app]",
@@ -219,6 +244,42 @@ extension AppCommand {
         ]
     }
 
+    /// On the page of the Manager: what can be done with that conversation, and
+    /// what the app does for the project it is about.
+    static func manager(_ talk: LiveSession, _ model: PortfolioModel, askName: @escaping () -> Void) -> [AppCommand] {
+        guard let fleet = model.fleet, let managers = fleet.managers else { return [] }
+        let project = talk.manages?.project, other: Set = ["resume", "init", "memory"]
+        let shared = AppCommand.session(talk, model, showChanges: {}, askName: askName).filter { ["copy", "export", "stop"].contains($0.name) }
+        let around = place(project.map(SidebarItem.project), model, folder: project.flatMap(fleet.folder), project: project, tool: talk.provider)
+            .filter { !other.contains($0.name) && ($0.name != "all" || project != nil) }
+        var own = [
+            AppCommand(name: "new", aliases: ["clear", "reset"], detail: "Begins another conversation. This one stays, and can be opened again", argument: "[message]", yields: false) { words in
+                let pictures = talk.draft.pictures
+                talk.draft.pictures = []
+                let next = managers.begin(about: project)
+                if words.isEmpty { next.draft.pictures = pictures } else { next.send(text: words, pictures: pictures) }
+                return .done
+            },
+            AppCommand(name: "resume", aliases: ["continue", "sessions"], detail: "Opens an earlier conversation", argument: "[title]", yields: false, choices: {
+                managers.earlier(about: project).filter { $0.id != talk.manages?.conversation }.map { earlier in
+                    item(earlier.id, earlier.title, "\(ToolTag.shortName(earlier.provider)) · \(TimeText.ago(earlier.usedAt))", .symbol(ToolTag.symbol(earlier.provider))) { managers.open(earlier) }
+                }
+            }, run: { _ in .refused("There is no other conversation of that name.") }),
+            AppCommand(name: "rename", aliases: ["name"], detail: "Gives this conversation another name", argument: "[name]", yields: false) { name in
+                guard !talk.isBlank else { return .refused("Nothing was said here yet.") }
+                if name.isEmpty { askName() } else { talk.rename(name) }
+                return .done
+            },
+            AppCommand(name: "tool", aliases: ["codex", "claude"], detail: "Which tool the Manager thinks with", argument: "[tool]", choices: {
+                [AgentProvider.claude, .codex].map { tool in item(tool.rawValue, tool.displayName, "", .symbol(ToolTag.symbol(tool)), isOn: tool == talk.provider) { managers.use(tool, about: project) } }
+            }, run: { _ in .refused("Choose Claude Code or Codex.") })
+        ]
+        if project == nil {
+            own.append(AppCommand(name: "plans", aliases: ["goals"], detail: "Plans goals and tasks, and proposes changes that you pick from") { _ in model.showsPlans = true; return .done })
+        }
+        return own + shared + around
+    }
+
     /// Which tool works on a command to all projects.
     static func tool(_ fleet: FleetCenter) -> AppCommand {
         AppCommand(name: "tool", aliases: ["codex", "claude"], detail: "Which tool does it", argument: "[tool]", choices: {
@@ -230,18 +291,25 @@ extension AppCommand {
         }, run: { _ in .refused("Choose Claude Code, Codex, or each project's own.") })
     }
 
-    /// Where the next one runs.
-    static func cloud(_ cloud: CloudCenter, _ desk: StartDesk) -> AppCommand {
-        AppCommand(name: "cloud", aliases: ["web", "remote"], detail: desk.isForCloud ? "Runs the next one on this Mac again" : "Runs the next one in the cloud") { _ in
-            if desk.isForAll { cloud.model.fleet.choose(inCloud: !desk.isForCloud, for: desk) } else { cloud.choose(!desk.isForCloud, for: desk) }
+    /// Where the next one runs. The same once more leads back to this Mac, or to
+    /// the project's folder.
+    static func places(_ model: PortfolioModel, _ desk: StartDesk) -> [AppCommand] {
+        func choose(_ place: WorkPlace) -> Outcome {
+            let next = desk.place == place ? WorkPlace.folder : place
+            if desk.isForManager { model.fleet.choose(next, for: desk) } else { model.copies.choose(next, for: desk) }
             return .done
         }
+        return [
+            AppCommand(name: "cloud", aliases: ["web", "remote"], detail: desk.place == .cloud ? "Runs the next one on this Mac again" : "Runs the next one in the cloud") { _ in choose(.cloud) },
+            AppCommand(name: "worktree", aliases: ["own-branch"], detail: desk.place == .copy ? "Runs the next one in the project's folder again" : "Gives the next one a branch and a folder of its own") { _ in choose(.copy) }
+        ]
     }
 
     /// On Home and on a project's page: who does it.
     static func desk(_ desk: StartDesk) -> [AppCommand] {
-        [AppCommand(name: "tool", aliases: ["codex", "claude"], detail: "Which tool does it", argument: "[tool]", choices: {
-            [[AgentProvider.claude], [.codex], [.claude, .codex]].map { tools in
+        [AppCommand(name: "tool", aliases: ["codex", "claude", "manager"], detail: desk.project == nil ? "Which tool does it" : "Which tool does it, or the Manager", argument: "[tool]", choices: {
+            (desk.project == nil ? [] : [item("manager", ToolChip.manager, ToolChip.managerDetail, .symbol("square.stack.3d.up"), words: "manager", isOn: desk.asksManager) { desk.choose(manager: true) }])
+                + [[AgentProvider.claude], [.codex], [.claude, .codex]].map { tools in
                 item(tools.map(\.rawValue).joined(separator: "+"), tools.count > 1 ? "Both, to compare" : tools[0].displayName, "", .symbol(tools.count > 1 ? "square.on.square" : ToolTag.symbol(tools[0])), words: "both", isOn: desk.shownTools == tools) { desk.choose(tools: tools) }
             }
         }, run: { _ in .refused("Choose Claude Code, Codex, or both.") })]

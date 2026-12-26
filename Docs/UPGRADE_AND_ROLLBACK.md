@@ -25,6 +25,13 @@ locked and nothing is upgraded. The backup needs the same Keychain key as the
 database, which the upgrade does not change. Interrupted runs become uncertain
 on relaunch and are never resent.
 
+0.4.0 adds to the checkpoint what a project is set up with, scheduled prompts, the branches of
+sessions with their pull requests, questions between projects, and token counts, without a new
+schema version. 0.3.0 opens such a checkpoint, ignores these parts, and leaves them out when it
+saves for the first time. The branches and their folders in `~/.project-control/copies` stay in
+Git; an older app may list their sessions under "No project yet". Take open work in before going
+back.
+
 Owner gate, blocker, and project-relationship decisions are appended as manual
 observations. The relationship payload is new in 0.2.0, so an older app cannot
 decode an observation that records one; rollback after recording a relationship

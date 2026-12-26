@@ -19,11 +19,21 @@ public struct SessionTarget: Equatable, Sendable {
     public var isTrusted: Bool
     /// Whether the owner allowed full access in Settings at all.
     public var allowsFullAccess: Bool
+    /// What the owner wants every session of the project to know. The tool puts
+    /// it beside its own instructions; it is no prompt, and stands on no command
+    /// line, where every program could read it.
+    public var instructions: String?
+    /// Further folders whose files it may use as those of its own.
+    public var folders: [String]
+    /// Set where it only reads, in its own folder and in these, and never asks
+    /// for more. What the settings say about permissions does not count then.
+    public var reading: [String]?
 
     public init(provider: AgentProvider, folder: String, start: Start = .new, settings: SessionSettings = SessionSettings(),
-                isTrusted: Bool = false, allowsFullAccess: Bool = false) {
+                isTrusted: Bool = false, allowsFullAccess: Bool = false, instructions: String? = nil, folders: [String] = [], reading: [String]? = nil) {
         self.provider = provider; self.folder = folder; self.start = start; self.settings = settings
-        self.isTrusted = isTrusted; self.allowsFullAccess = allowsFullAccess
+        self.isTrusted = isTrusted; self.allowsFullAccess = allowsFullAccess; self.instructions = instructions; self.folders = folders
+        self.reading = reading
     }
 }
 
@@ -62,9 +72,11 @@ public struct SessionPrompt: Equatable, Sendable, Identifiable {
     /// Commands the owner ran since the last prompt. The tool gets them as its
     /// own terminal would tell them, and not as words of the owner.
     public var runs: [ShellRun]
+    /// What the app itself tells the tool along with it.
+    public var facts: String?
 
-    public init(id: String = UUID().uuidString.lowercased(), text: String, pictures: [Picture] = [], skills: [SessionCommand] = [], timing: Timing = .next, runs: [ShellRun] = []) {
-        self.id = id; self.text = text; self.pictures = pictures; self.skills = skills; self.timing = timing; self.runs = runs
+    public init(id: String = UUID().uuidString.lowercased(), text: String, pictures: [Picture] = [], skills: [SessionCommand] = [], timing: Timing = .next, runs: [ShellRun] = [], facts: String? = nil) {
+        self.id = id; self.text = text; self.pictures = pictures; self.skills = skills; self.timing = timing; self.runs = runs; self.facts = facts
     }
 
     var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pictures.isEmpty }
@@ -124,8 +136,14 @@ public protocol SessionConnection: Actor {
     func stopBackground(_ taskID: String) async throws
     /// What the owner decided in Settings, or about the folder, since.
     func allow(fullAccess: Bool, trust: Bool) async
+    /// One that only reads does so in these folders from its next turn on.
+    func read(in folders: [String]) async
     /// Ends the connection. The session stays in the tool's store.
     func close() async
+}
+
+extension SessionConnection {
+    public func read(in folders: [String]) async {}
 }
 
 extension AsyncStream<SessionUpdate>.Continuation {

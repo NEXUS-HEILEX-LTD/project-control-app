@@ -22,8 +22,8 @@ PROJECT_CONTROL_SMOKE_HIDDEN=1 ./Scripts/smoke-app.sh
 PROJECT_CONTROL_SMOKE_HIDDEN=1 ./Scripts/smoke-workspace.sh
 ```
 
-The tests use stand-ins for Codex and Claude Code. They need no account, send no prompt, and
-use nothing of your plan. A few more tests run the tools you installed. They are off by
+The tests use stand-ins for Codex, Claude Code, and GitHub's program `gh`. They need no account,
+send no prompt, and use nothing of your plan. A few more tests run the tools you installed. They are off by
 default; the [workspace guide](Docs/PERSONAL_WORKSPACE.md#acceptance-evidence) says how to
 turn them on, and which of them use your plan.
 

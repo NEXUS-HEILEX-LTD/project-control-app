@@ -13,14 +13,25 @@ final class PortfolioModel: ObservableObject {
     private(set) var fleet: FleetCenter!
     /// Sessions that run in the cloud.
     private(set) var cloud: CloudCenter!
+    /// Sessions on this Mac that have a branch of their own.
+    private(set) var copies: CopyCenter!
+    /// Their pull requests on GitHub.
+    private(set) var pulls: PullCenter!
+    /// Prompts at their time, and sessions that wait for a plan to open.
+    private(set) var routines: RoutineCenter!
+    /// What sessions remember, and ask other projects.
+    private(set) var talks: TalkCenter!
     /// Choosing a page leaves the session that is open.
     @Published var selection: PortfolioSection = .home { didSet { if openSessionID != nil { openSessionID = nil } } }
     /// The session whose page is open on top of the selected one, if any.
     @Published private(set) var openSessionID: String?
     /// The session that was open last in each project.
     private var places: [ProjectID: String] = [:]
-    /// The project's page shows the records behind it.
-    @Published private(set) var showsEvidence = false
+    /// Which page of the project is open.
+    @Published private(set) var projectPart = ProjectPart.overview
+    /// On the Manager's page the plans for goals and tasks, and not the
+    /// conversation.
+    @Published var showsPlans = false
     /// A session that still works and is to be closed: the owner is asked.
     @Published var closing: LiveSession?
     /// The project whose goal is being written down.
@@ -138,6 +149,10 @@ final class PortfolioModel: ObservableObject {
         cloud = CloudCenter(model: self)
         cloud.onChange = { [weak self] in self?.fleet.changed($0) }
         cloud.onForget = { [weak self] in self?.fleet.forgotten($0) }
+        copies = CopyCenter(model: self)
+        pulls = PullCenter(model: self)
+        routines = RoutineCenter(model: self)
+        talks = TalkCenter(model: self)
         sessions.present = { [weak self] record in
             guard let self else { return }
             if let session = cloud[record.id] { show(session) } else { show(self.center.open(record)) }
@@ -1374,19 +1389,45 @@ final class PortfolioModel: ObservableObject {
     /// Opens a page. Projects opens on the list, not on the last project.
     func open(_ section: PortfolioSection) {
         if section == .projects { openProjectID = nil }
+        if section == .manager, showsPlans { showsPlans = false }
         selection = section
+    }
+
+    /// The conversation with the Manager whose page is open.
+    var openManager: LiveSession? {
+        guard openSessionID == nil else { return nil }
+        if selection == .manager, !showsPlans { return fleet.managers.current(about: nil) }
+        guard selection == .projects, projectPart == .manager, let project = openProjectID else { return nil }
+        return fleet.managers.current(about: project)
+    }
+
+    /// Opens the conversation with the Manager of all projects or of one: the
+    /// last one, or the one that is named.
+    func showManager(about project: ProjectID? = nil, _ conversation: String? = nil) {
+        if let conversation = conversation.flatMap({ fleet.managers[$0] }) { fleet.managers.open(conversation) }
+        if let project { show(project, .manager) } else { open(.manager) }
+    }
+
+    /// What a click on a notification leads to: the session it is about, the
+    /// conversation with the Manager, or Home.
+    func open(notified id: String?) {
+        if let session = id.flatMap(sessions.current) { return sessions.open(session) }
+        if id == ManagerCenter.key(nil) { return showManager() }
+        if let project = sessions.today.projects.first(where: { ManagerCenter.key($0.id) == id }) { return showManager(about: project.id) }
+        open(.home)
     }
 
     /// Opens a project's page from anywhere in the app.
     func show(_ projectID: ProjectID) {
         places[projectID] = nil
-        if showsEvidence { showsEvidence = false }
+        if projectPart != .overview { projectPart = .overview }
         openProjectID = projectID
         selection = .projects
     }
 
-    /// Opens the records behind a project.
-    func showEvidence(of projectID: ProjectID) { show(projectID); showsEvidence = true }
+    /// Opens another page of a project: how it is set up, or the records behind
+    /// it.
+    func show(_ projectID: ProjectID, _ page: ProjectPart) { show(projectID); projectPart = page }
 
     /// Goes to a project, to where the owner left it: the session they had open
     /// there last, or its page.
@@ -1438,6 +1479,9 @@ final class PortfolioModel: ObservableObject {
 
     var openSession: LiveSession? { center.session(openSessionID) }
 
+    /// Leaves a session's page for the one behind it.
+    func leavePage() { if openSessionID != nil { openSessionID = nil } }
+
     /// Opens a session's page from anywhere in the app.
     func show(_ session: LiveSession) {
         openSessionID = session.id
@@ -1459,9 +1503,11 @@ final class PortfolioModel: ObservableObject {
     }
 
     /// Starts where the owner is: beside the open session, in the open project,
-    /// or on Home, where a project is chosen.
+    /// or on Home, where a project is chosen. On the Manager's page it is another
+    /// conversation.
     func newSession() {
         if let session = openSession { return newSession(session.provider, in: session.folder) }
+        if let manager = openManager, !manager.isBlank { fleet.managers.begin(about: manager.manages?.project); return }
         if selection == .projects, let item = sessions.today.projects.first(where: { $0.id == openProjectID }), let folder = ProjectFolders.main(item, self) {
             return newSession(in: folder)
         }
@@ -1475,7 +1521,7 @@ final class PortfolioModel: ObservableObject {
     func commandAll(_ command: String = "") -> String? {
         guard center.isOn else { return "Allow Project Control to run Codex and Claude Code first." }
         guard !sessions.today.projects.isEmpty else { return "There are no projects yet. Add your project folders first." }
-        if command.isEmpty { center.desk.chooseAll(); center.desk.focus() } else { fleet.give(command) }
+        if command.isEmpty { center.desk.chooseAll(); center.desk.focus() } else if let reason = fleet.give(command) { return reason }
         open(.home)
         return nil
     }
@@ -1504,6 +1550,7 @@ final class PortfolioModel: ObservableObject {
         guard !text.isEmpty || !pictures.isEmpty else { projects.first.map { show($0) }; return [] }
         return projects.compactMap { id in
             guard let folder = sessions.today.projects.first(where: { $0.id == id }).flatMap({ ProjectFolders.main($0, self) }) else { return nil }
+            if copies.usualPlace(in: folder) == .copy { copies.begin(text, pictures, in: folder, with: tool, center.copied(settings)); return nil }
             let session = center.new(tool, in: folder, settings: center.copied(settings))
             session.send(text: text, pictures: pictures)
             return session
@@ -1530,7 +1577,7 @@ final class PortfolioModel: ObservableObject {
     /// Command-F: in a session its conversation, on a page that has a search
     /// field that one, and elsewhere everything.
     func find() {
-        if let session = openSession, !session.rows.isEmpty { session.search.open() }
+        if let session = openSession ?? openManager, !session.rows.isEmpty { session.search.open() }
         else if openSession == nil, selection == .work || selection == .projects && openProjectID == nil { searchCount += 1 }
         else { showsSwitcher = true }
     }
@@ -1538,9 +1585,9 @@ final class PortfolioModel: ObservableObject {
     /// Goes back to the page a session was opened from, and from a project to
     /// the list of all.
     func goBack() {
-        if openSessionID != nil { openSessionID = nil } else if selection == .projects { openProjectID = nil }
+        if openSessionID != nil { openSessionID = nil } else if selection == .projects { openProjectID = nil } else if selection == .manager { showsPlans = false }
     }
-    var canGoBack: Bool { openSessionID != nil || selection == .projects && openProjectID != nil }
+    var canGoBack: Bool { openSessionID != nil || selection == .projects && openProjectID != nil || selection == .manager && showsPlans }
 
     /// Puts a session away here. It stays in its tool. If it still works, the
     /// owner is asked first, because its turn would end.
@@ -1554,6 +1601,7 @@ final class PortfolioModel: ObservableObject {
             if case let .project(id) = place(of: session) { show(id) } else { openSessionID = nil }
         }
         if session.part != nil { fleet.stopped(session) }
+        routines.forget(session)
         center.discard(session)
     }
 

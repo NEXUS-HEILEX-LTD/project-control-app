@@ -19,7 +19,7 @@ struct FleetCloudTests {
     /// Gives a command and waits until the plan says where each project runs.
     private func plan(_ rig: CloudRig, _ command: String, inCloud: Bool = true) async throws -> FleetCenter.Order {
         let fleet = rig.place.model.fleet!
-        fleet.give(command, inCloud: inCloud)
+        fleet.give(command, in: inCloud ? .cloud : .folder)
         let id = try #require(fleet.orders.first).id
         try #require(await rig.place.waitUntil { fleet[order: id].map { order in order.step == .planned && !order.chosen.contains { fleet.place(of: $0, in: order) == .looking } } ?? false })
         return try #require(fleet[order: id])
@@ -77,7 +77,7 @@ struct FleetCloudTests {
         let rig = try await rig(agreed: []), fleet = rig.place.model.fleet!, desk = rig.place.model.center.desk
         // In the line it is read once, for the tools that would be used.
         #expect(desk.isForAll)
-        fleet.choose(inCloud: true, for: desk)
+        fleet.choose(.cloud, for: desk)
         #expect(!desk.isForCloud && rig.cloud.question?.tools == [.claude])
         rig.cloud.question = nil
 
@@ -101,16 +101,45 @@ struct FleetCloudTests {
         #expect(asked(rig) == 2 && fleet.missions[0].count(.done) == 3)
 
         // Once it is allowed, the owner's choice in the line is enough.
-        fleet.choose(inCloud: true, for: desk)
+        fleet.choose(.cloud, for: desk)
         #expect(desk.isForCloud)
         desk.draft.text = "atlas: done"
         #expect(desk.send().isEmpty && !desk.isForCloud && desk.draft.isEmpty)
         try #require(await rig.place.waitUntil { fleet.missions.count == 2 && fleet.missions[0].isOver })
         #expect(asked(rig) == 4)
         // "On my Mac" in the command wins over it.
-        fleet.give("atlas: done; run it: on my Mac", inCloud: true)
+        fleet.give("atlas: done; run it: on my Mac", in: .cloud)
         try #require(await rig.place.waitUntil { fleet.missions.count == 3 && fleet.missions[0].isOver })
         #expect(fleet.missions[0].items.allSatisfy { !$0.isInCloud } && asked(rig) == 4)
+        await rig.close()
+    }
+
+    @Test("“Start it” does not stand for what the plan asks: whether folders are trusted, and whether a cloud is allowed", arguments: [true, false])
+    func word(trusted: Bool) async throws {
+        let rig = try await rig(agreed: [], trusted: trusted), fleet = rig.place.model.fleet!
+        // Then the Manager itself has read in no folder that nobody trusts.
+        fleet.change { $0.startsAtOnce = true }
+        let order = try await plan(rig, "atlas: done; run it: in the cloud", inCloud: false)
+        #expect(order.isForCloud && order.hold == nil && fleet.missions.isEmpty)
+        fleet.give("start it")
+        try #require(await rig.place.waitUntil { fleet[order: order.id]?.asks != nil })
+        #expect(fleet[order: order.id]?.asks?.hasPrefix(trusted ? "You have not allowed the cloud of Anthropic yet." : "You have not said yet whether you trust 3 of these folders.") == true)
+        #expect(rig.cloud.question == nil && fleet.missions.isEmpty && asked(rig) == 0 && rig.place.heard("asked").count == 1)
+        if trusted {
+            // The button asks for it.
+            fleet.start(order.id)
+            try #require(await rig.place.waitUntil { rig.cloud.question != nil })
+            let question = rig.cloud.question
+            rig.cloud.question = nil
+            question?.agreed?()
+        } else {
+            // It is said in the plan, and then the word is enough. None of them
+            // can run in the cloud yet.
+            fleet.edit(order.id) { $0.trustsFolders = true }
+            fleet.give("start it")
+        }
+        try #require(await rig.place.waitUntil { fleet.missions.first?.isOver == true })
+        #expect(asked(rig) == (trusted ? 2 : 0) && fleet.missions[0].count(.done) == 3)
         await rig.close()
     }
 
@@ -173,7 +202,7 @@ struct FleetCloudTests {
         // Git and the tool follow what lies in a folder, so it is trusted first.
         #expect(try place(rig, order, "atlas") == .kept("Claude Code has not asked you yet whether you trust this folder, and only asks in a terminal. Open it there once, answer, and close it.", .openTool))
         let atlas = try #require(order.plan?.work.first { $0.name == "atlas" }), quarry = try #require(order.plan?.work.first { $0.name == "quarry" })
-        for work in [atlas, quarry] { fleet.use(.codex, for: work.project, in: order.id) }
+        for work in [atlas, quarry] { fleet.use(.codex, for: work.id, in: order.id) }
         try #require(await rig.place.waitUntil { fleet[order: order.id].map { now in !now.chosen.contains { fleet.place(of: $0, in: now) == .looking } } ?? false })
         var now = try #require(fleet[order: order.id])
         guard case let .kept(reason, fix) = try place(rig, now, "atlas") else { return #expect(Bool(false), "Nobody trusts it yet") }
@@ -183,12 +212,12 @@ struct FleetCloudTests {
         #expect(try place(rig, now, "atlas") == .cloud(missing: nil))
         guard case let .cloud(missing?) = try place(rig, now, "quarry") else { return #expect(Bool(false), "A commit is only here") }
         #expect(missing.contains("commit"))
-        fleet.choose(inCloud: false, for: order.id)
+        fleet.choose(.folder, for: order.id)
         now = try #require(fleet[order: order.id])
         #expect(try place(rig, now, "atlas") == .mac && place(rig, now, "harbor") == .mac)
         // Each one runs where its row said.
-        fleet.choose(inCloud: true, for: order.id)
-        fleet.edit(order.id) { $0.skipped = [quarry.project] }
+        fleet.choose(.cloud, for: order.id)
+        fleet.edit(order.id) { $0.skipped = [quarry.id] }
         fleet.start(order.id)
         try #require(await rig.place.waitUntil { fleet.missions.first?.isOver == true && !center.sessions.contains(where: \.isWorking) })
         #expect(rig.place.part("atlas")?.isInCloud == true && rig.place.part("atlas")?.provider == .codex && rig.place.part("harbor")?.isInCloud == false && rig.place.part("quarry") == nil)
@@ -251,7 +280,7 @@ struct FleetCloudTests {
         let rig = try await rig(tool), fleet = rig.place.model.fleet!, model = rig.place.model
         fleet.start(try await plan(rig, "atlas: hang, done; quarry: hang; harbor: done").id)
         try #require(await rig.place.waitUntil { rig.cloud.sessions.count { $0.state == .working } == 2 && rig.place.part("harbor")?.state == .done })
-        let atlas = try #require(rig.place.part("atlas")), part = LiveSession.Part(mission: fleet.missions[0].id, project: atlas.project)
+        let atlas = try #require(rig.place.part("atlas")), part = LiveSession.Part(mission: fleet.missions[0].id, piece: atlas.id)
         fleet.stop(part)
         #expect(rig.place.part("atlas")?.state == .stopped && rig.place.part("quarry")?.state == .working)
         try #require(await rig.place.waitUntil { rig.cloud[atlas.session]?.state == .stopped })
@@ -259,7 +288,7 @@ struct FleetCloudTests {
         #expect(model.sessions.today.needsAnswer.isEmpty && model.sessions.today.news.isEmpty)
         #expect(rig.place.part("atlas").map { PartLook.words(away: rig.cloud[atlas.session], $0) == nil } == true)
         // The owner lets it go on after all.
-        fleet.goOn(part.mission, part.project)
+        fleet.goOn(part.mission, part.piece)
         try #require(await rig.place.waitUntil { rig.place.part("atlas")?.state == .done })
         #expect(rig.cloud.sessions.count == 2)
         // One that is taken off the list is followed no more.
@@ -289,7 +318,7 @@ struct FleetCloudTests {
         let atlas = try #require(rig.place.part("atlas")), now = try session(rig, "atlas")
         #expect(atlas.rounds == 2 && atlas.state == .working && rig.told().count == 2)
         #expect(rig.cloud.isWatched(id) && rig.cloud.canStop(now))
-        fleet.stop(LiveSession.Part(mission: fleet.missions[0].id, project: atlas.project))
+        fleet.stop(LiveSession.Part(mission: fleet.missions[0].id, piece: atlas.id))
         #expect(await rig.wait(id, .stopped))
         await rig.close()
     }
@@ -307,7 +336,7 @@ struct FleetCloudTests {
         rig.place.environment["FIXTURE_CLOUD_START"] = "prints"
         rig.place.environment["FIXTURE_CLOUD_SEND"] = "breaks"
         let atlas = try session(rig, "atlas")
-        fleet.goOn(fleet.missions[0].id, rig.place.part("atlas")!.project)
+        fleet.goOn(fleet.missions[0].id, rig.place.part("atlas")!.id)
         #expect(rig.place.model.openCloudSession?.id == atlas.id && asked(rig) == 2)
         rig.cloud.again(atlas.id)
         #expect(rig.place.part("atlas")?.state == .working)
@@ -320,7 +349,7 @@ struct FleetCloudTests {
         try? await Task.sleep(for: .milliseconds(200))
         #expect(rig.told().count == told)
         rig.place.environment["FIXTURE_CLOUD_SEND"] = "ok"
-        fleet.sendAgain(LiveSession.Part(mission: fleet.missions[0].id, project: rig.place.part("atlas")!.project))
+        fleet.sendAgain(LiveSession.Part(mission: fleet.missions[0].id, piece: rig.place.part("atlas")!.id))
         try #require(await rig.place.waitUntil { rig.place.part("atlas")?.state == .done })
         #expect(rig.told().count == told + 1)
         await rig.close()

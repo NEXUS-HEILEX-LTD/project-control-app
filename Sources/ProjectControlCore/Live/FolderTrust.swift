@@ -44,6 +44,14 @@ public enum FolderTrust {
     public static func canonical(_ path: String) -> String {
         URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
     }
+
+    /// Where a folder really lies, as the system itself says it. Sandboxes go by
+    /// this name. Nil: it is not there.
+    public static func real(_ path: String) -> String? {
+        guard path.hasPrefix("/"), let found = realpath(path, nil) else { return nil }
+        defer { free(found) }
+        return String(cString: found)
+    }
 }
 
 /// Reads the search path of the owner's own login shell. An app opened from

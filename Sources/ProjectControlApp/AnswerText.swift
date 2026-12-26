@@ -10,7 +10,7 @@ struct AnswerText: View {
 
     /// Laying out one very long text freezes the window; the end is kept.
     nonisolated static let shownBytes = 120_000
-    nonisolated static func shown(_ text: String) -> String { text.utf8.count > shownBytes ? String(text.suffix(shownBytes / 2)) : text }
+    nonisolated static func shown(_ text: String) -> String { SessionLines.apart(text.utf8.count > shownBytes ? String(text.suffix(shownBytes / 2)) : text) }
     @Environment(\.searched) private var searched
 
     var body: some View {

@@ -4,7 +4,11 @@ What is known to be missing or unfinished. The weaknesses that a security review
 explained in [its report](Docs/SECURITY_REVIEW_2026-12-14.md).
 
 ## Working in both tools
-- [ ] **Two sessions in one folder can get in each other's way.** "Both, to compare" starts both tools in the same folder and advises "Plan first"; a command to all projects lets the second one wait. A Git worktree for each session would let both change files at once. Claude Code can make one itself (`--worktree`); in Git, Project Control changes nothing but the branches of cloud sessions, so this is a design decision. In the cloud each session has a branch of its own already.
+- [ ] **Try a real pull request.** Everything about them was tried with a stand-in for `gh` and folders that play GitHub. It needs a repository made for that: open one, let a check fail and be repaired by itself, answer a review, merge it at once and by GitHub's rules, and with each of the three ways to merge.
+- [ ] **Try branches of their own with both real tools.** The Git part was tried with real repositories, the sessions with stand-ins. To see: that Claude Code takes the folder as trusted, and how large projects feel when their files are written out a second time.
+- [ ] **A Codex session cannot commit on its own branch without asking.** Its sandbox keeps Git's own folder closed (seen with the sandbox of 0.179.0), so the session leaves its changes in the files, and Project Control commits them. The sandbox can be opened for the files of that one branch: then commits and merges there work, and `main`, hooks, and settings stay closed. But the folder with all objects has to be open as well, and with it the history of the whole project could be deleted. A store of its own for new objects would avoid that.
+- [ ] **What a session asks is told in plain lines.** To remember something, to propose work, or to ask another project, it ends its answer with a line such as `NOTE:`. How reliably both models keep to that is not known. A tool of our own (MCP) would be stricter, but both tools would need it in their settings.
+- [ ] **Pull requests only on github.com.** GitHub Enterprise, GitLab, and others are not known to the app; their branches can be kept and pushed by hand.
 - [ ] **Going back does not bring files back.** Claude Code can restore files it changed, but only within the same session, not in a copy. Not looked into for Codex.
 - [ ] **Not there yet:** remarks on single changed lines, and the state of the tools' servers.
 - [ ] **Commands after `!` have no terminal.** A program that fills the window, or waits for a key or a password, needs a real one (`/open terminal`). A terminal inside a session would need a terminal emulator.
@@ -17,11 +21,13 @@ explained in [its report](Docs/SECURITY_REVIEW_2026-12-14.md).
 - [ ] **Try sessions in the cloud with real accounts.** `Docs/CLOUD_SESSIONS.md` lists what has to be seen, under "Not proven yet". It needs both sign-ins, GitHub connected to both makers, a small test repository, and some of the plan.
 - [ ] **Cloud sessions that were begun elsewhere are not listed,** neither Codex cloud tasks nor Claude Code on the web. Neither tool offers that to another program, and Claude Code no way to stop one. Check again after updates.
 - [ ] **A round of a cloud session waits for the app.** Between two rounds of a command to all projects, Project Control has to be open. A session that goes on by itself for several rounds would need words that hold for longer, and a limit that counts there.
+- [ ] **Prompts at set times need the open app.** Nothing runs while it is closed or the Mac sleeps; a missed one runs once afterwards. A helper that macOS starts by itself could change the first, and is a decision about what may run unseen.
 - [ ] **Watch for changes in the tools.** After each update run the checks under "Acceptance evidence" in `Docs/PERSONAL_WORKSPACE.md`. Claude Code's transcript files have a format that Anthropic calls internal, and some of what Codex is asked here belongs to its experimental interface.
 
 ## Planning and usage
-- [ ] **Try commands to all projects with real models.** How well the Manager chooses, and how well sessions keep to the line that says how far they are, is known only from stand-ins.
-- [ ] **A command to all projects starts a single session in each of them.** The Manager does not cut one large project into parts that work side by side. That needs worktrees first.
+- [ ] **See how good the Manager is with real models.** It was tested with both real tools and a made-up model, and a first trial by hand with a real one went well on 2026-12-27. How well it finds what its owner looks for in many projects, how long that takes and what it costs of the plan, how well it chooses the projects of a command, and how well sessions keep to the line that says how far they are, is not known.
+- [ ] **The Manager knows files with keys by their names only.** `.env`, `*.pem`, and the like stay closed (`ReadingOnly.swift`). A key in a file with an ordinary name can be read, as by every session. Codex could be told to open only files that Git tracks; Claude Code has no such rule.
+- [ ] **See how well work is cut into pieces.** The Manager of one project can give up to twelve pieces to sessions side by side, each on its own branch. Whether real models cut it so that the pieces fit together afterwards is not known. Pieces cannot depend on each other yet.
 - [ ] **Nothing weighs which tool suits a task better.** A command to all projects uses the tool each project used last, and the other one when a plan is used up. A task starts in the tool its owner picks.
 - [ ] **Use the plans' limits for a decision.** Home shows how much of them is used, as far as the tools tell. Only a limit that was reached counts so far; nothing slows down before it.
 - [ ] There is no signer yet that implements `Docs/AGENT_LOOP_KEYS.md`. A small example would test receipts from end to end.
@@ -46,14 +52,14 @@ explained in [its report](Docs/SECURITY_REVIEW_2026-12-14.md).
 - [ ] Bind evidence per workspace for projects with several worktrees.
 - [ ] Release hosting settings: a tag deployment rule, required reviewers, environment-only secrets, a tag ruleset. Consider splitting the unsigned build from signing and adding artifact attestations.
 - [ ] Move to the data-protection keychain with an app access group once a team identity is available.
-- [ ] Move the Manager's runs and messages to append-only tables. The whole checkpoint is still re-encrypted, at most once per second.
+- [ ] Move the runs and messages under Plans to append-only tables. The whole checkpoint is still re-encrypted, at most once per second.
 
 ### Smaller points
 App:
 - [ ] Show where a "Next action" came from (source and trust class). A provider's free text appears unattributed and becomes the handoff's recommended action.
 - [ ] Re-check the handoff preview for staleness at copy or open time.
 - [ ] Move persistence work off the main thread: restore staging and validation, backup creation, history loading and planning on every scan, and checkpoint encryption on every save.
-- [ ] Give the Manager a reduced environment instead of the app's whole environment. Sessions get the environment of a terminal on purpose.
+- [ ] Give the conversations under Plans a reduced environment instead of the app's whole environment, and the Manager one without the owner's own variables. Sessions get the environment of a terminal on purpose.
 
 Ingestion and projection:
 - [ ] Filter evidence by time. One future-dated item, for example from clock skew during a scan, hides newer evidence of the same source and kind until that date passes.

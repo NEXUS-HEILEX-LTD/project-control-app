@@ -9,9 +9,9 @@ private struct FlowFailure: Error {
 
 extension PortfolioModel {
     /// Goes once through what the owner does here, with stand-ins for both
-    /// tools: lists sessions, works in one of each tool on a task, gives a
-    /// command to all projects, on this Mac and in the cloud, plans with the
-    /// Manager, and counts tokens where the build can.
+    /// tools: lists sessions, works in one of each tool on a task, asks the
+    /// Manager, gives a command to all projects, on this Mac and in the cloud,
+    /// plans a task, and counts tokens where the build can.
     /// Reachable only with the validated, private, temporary audit
     /// configuration.
     func runWorkspaceFlowSmoke() async -> String {
@@ -45,7 +45,8 @@ extension PortfolioModel {
             catch let failure as FlowFailure { throw FlowFailure("\(provider.rawValue)-\(failure.step)") }
         }
         try await checkKeys()
-        try await checkCommandToAll()
+        let talk = try await checkManager()
+        try await checkCommandToAll(in: talk)
         try use(fixtures.appendingPathComponent("cloud-engine.py"))
         try FileManager.default.moveItem(at: fixtures.appendingPathComponent("trusted.json"), to: fixtures.appendingPathComponent("claude/.claude.json"))
         try await checkCloud()
@@ -53,7 +54,7 @@ extension PortfolioModel {
         guard center.sessions.isEmpty else { throw FlowFailure("shutdown-failed") }
 
         try use(fixtures.appendingPathComponent("coding-engine.py"))
-        try await checkManager()
+        try await checkPlans()
         if workspace.hasTokenCounter { try await checkUsage(of: project.id) }
     }
 
@@ -111,9 +112,37 @@ extension PortfolioModel {
         guard center.handOver(session).draft.text.contains("hello") else { throw FlowFailure("handover-failed") }
     }
 
+    /// The Manager is a conversation: it looks into the projects and says what it
+    /// found there, and what it is told to have done stands below it as a plan.
+    /// Returns the conversation.
+    private func checkManager() async throws -> LiveSession {
+        showManager()
+        // As its page does when it appears. In a hidden app that may take long.
+        guard let fleet, case let talk = fleet.managers.show(about: nil), openManager === talk, talk.isBlank, openSession == nil else { throw FlowFailure("manager-conversation-failed") }
+        func say(_ words: String) { talk.draft.text = words; talk.send() }
+        say("Which of my projects have to do with workspace fixture?")
+        // Something shows at once, long before there is an answer.
+        guard talk.isWorking, talk.draft.isEmpty, talk.prompts.count == 1 else { throw FlowFailure("manager-silent") }
+        try await wait("manager-answer-failed: \(talk.problem ?? "no answer")") { talk.result?.outcome == .finished && !talk.isWorking }
+        let named = ManagerAnswer.projects(in: talk.lastAnswer ?? "", among: fleet.managers.names)
+        guard named.count == projects.count, let asked = talk.lastPromptID, ManagerProgress.rows(talk, after: asked).count > 1 else { throw FlowFailure("manager-search-failed: \(talk.lastAnswer ?? "no answer")") }
+
+        say("Finish all projects that have not reached a first release")
+        try await wait("manager-plan-failed: \(talk.problem ?? "no plan")") { fleet.orders.first?.step == .planned }
+        guard let order = fleet.orders.first, order.conversation == talk.manages?.conversation, order.chosen.count == projects.count - 1 else { throw FlowFailure("manager-plan-projects-failed") }
+        // The Manager could read in folders that nobody trusts yet. So the owner
+        // looks at this plan first, and a word does not start it.
+        say("start it")
+        try await wait("manager-word-failed") { fleet[order: order.id]?.asks != nil }
+        guard fleet.missions.isEmpty, talk.prompts.count == 3 else { throw FlowFailure("manager-began-without-consent") }
+        fleet.drop(order.id)
+        return talk
+    }
+
     /// The projects without a version begin together and go on until they are
-    /// done; the one that has one is left out.
-    private func checkCommandToAll() async throws {
+    /// done; the one that has one is left out. Home's line goes on with the
+    /// conversation `talk`.
+    private func checkCommandToAll(in talk: LiveSession) async throws {
         open(.home)
         center.desk.chooseAll()
         guard center.desk.isForAll, let fleet else { throw FlowFailure("command-line-failed") }
@@ -124,6 +153,7 @@ extension PortfolioModel {
         fleet.give(["repository", "atlas", "harbor"].map { $0 + ": go on, done" }.joined(separator: "; "))
         try await wait("command-plan-failed: \(fleet.orders.first.map { "\($0.step)" } ?? "no order")") { fleet.orders.first?.step == .planned }
         guard let order = fleet.orders.first, order.chosen.count == projects.count - 1, order.plan?.left.map(\.name) == ["lantern"], fleet.missions.isEmpty else { throw FlowFailure("command-projects-failed") }
+        guard order.conversation == talk.manages?.conversation else { throw FlowFailure("command-conversation-failed") }
         fleet.edit(order.id) { $0.trustsFolders = true }
         fleet.start(order.id)
         guard let mission = fleet.missions.first, mission.count(.working) == mission.items.count, fleet.orders.isEmpty else {
@@ -134,6 +164,10 @@ extension PortfolioModel {
         guard items.allSatisfy({ $0.state == .done && $0.rounds == 2 }) else { throw FlowFailure("command-result-failed: \(items.map { "\($0.state) after \($0.rounds)" })") }
         // The panel tells how it went, so its sessions are no news of their own.
         guard own.count == items.count, !sessions.today.news.contains(where: { own.contains($0.id) }) else { throw FlowFailure("command-news-failed") }
+        // The conversation says it as well: it was started, each is done, and it
+        // is over.
+        func lines() -> [ManagerConversation.Line.Kind] { fleet.managers[talk]?.lines.map(\.kind) ?? [] }
+        try await wait("command-lines-failed: \(lines())") { lines().last == .over && lines().filter { $0 == .done }.count == items.count }
     }
 
     /// The same in the cloud, for the two projects that have a stand-in for
@@ -143,11 +177,11 @@ extension PortfolioModel {
         guard let fleet, let cloud else { throw FlowFailure("cloud-missing") }
         // It looks at GitHub once a minute.
         cloud.pause = { session, _ in session.state == .working ? 0.3 : nil }
-        fleet.give("repository: go on, done; atlas: done; harbor: done", inCloud: true)
+        fleet.give("repository: go on, done; atlas: done; harbor: done", in: .cloud)
         func isRead(_ order: FleetCenter.Order) -> Bool { order.step == .planned && !order.chosen.contains { fleet.place(of: $0, in: order) == .looking } }
         try await wait("cloud-plan-failed") { fleet.orders.first.map(isRead) == true }
         // Each tool has a way of its own into its cloud.
-        for work in fleet.orders.first?.chosen ?? [] { fleet.use(work.name == "repository" ? .claude : .codex, for: work.project, in: fleet.orders[0].id) }
+        for work in fleet.orders.first?.chosen ?? [] { fleet.use(work.name == "repository" ? .claude : .codex, for: work.id, in: fleet.orders[0].id) }
         try await wait("cloud-tools-failed") { fleet.orders.first.map(isRead) == true }
         guard let order = fleet.orders.first else { throw FlowFailure("cloud-order-failed") }
         let away = order.chosen.filter { fleet.place(of: $0, in: order).isInCloud }
@@ -192,12 +226,14 @@ extension PortfolioModel {
         try await wait("tab-key-failed") { openSession !== session }
     }
 
-    private func checkManager() async throws {
+    /// The page with the plans, where a tool proposes goals and tasks and the
+    /// owner takes them over.
+    private func checkPlans() async throws {
         workspace.newPlan(projectID: nil, provider: .codex)
-        guard let conversation = workspace.selectedConversationID else { throw FlowFailure("manager-conversation-failed") }
+        guard let conversation = workspace.selectedConversationID else { throw FlowFailure("plans-conversation-failed") }
         await workspace.send("Suggest the next task", conversationID: conversation, model: nil)
-        try await wait("manager-answer-failed: \(workspace.error ?? "no answer")") { workspace.runtime.runs.last { $0.conversationID == conversation }?.status == .succeeded }
-        guard let proposal = workspace.planning.proposals.last else { throw FlowFailure("manager-proposal-failed: \(workspace.error ?? "missing proposal")") }
+        try await wait("plans-answer-failed: \(workspace.error ?? "no answer")") { workspace.runtime.runs.last { $0.conversationID == conversation }?.status == .succeeded }
+        guard let proposal = workspace.planning.proposals.last else { throw FlowFailure("plans-proposal-failed: \(workspace.error ?? "missing proposal")") }
         workspace.applyProposal(proposal, selectedIDs: Set(proposal.changes.map(\.id)))
         guard workspace.planning.tasks.contains(where: { $0.id == "manager-task" }) else { throw FlowFailure("proposal-apply-failed") }
     }

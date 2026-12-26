@@ -19,6 +19,8 @@ struct ComposerKeyTests {
         var history: [String] = []
         var blocked: String?
         var isWorking = false
+        /// It is the conversation with the Manager.
+        var isManager = false
         /// The projects have no folder on this Mac.
         var isLost = false
         private(set) var sent: [String] = []
@@ -43,6 +45,7 @@ struct ComposerKeyTests {
                 isWorking: isWorking, placeholder: "Write here", history: { self.history }, recent: { self.model.center.typedPrompts.map(\.text) }, blocked: blocked,
                 shell: .init(root: "/code/atlas", folder: "/code/atlas", history: ["make", "make test"]),
                 change: { self.settings = $0 }, send: { _ in self.send() }, stop: { self.stops += 1 })
+            context.isManager = isManager
             context.interrupt = { self.front?.append("stop") != nil }
             context.background = { self.front?.append("behind") != nil }
             context.takeBack = { defer { self.waiting = [] }; self.draft.putBack(self.waiting.map { SessionPrompt(text: $0) }); return !self.waiting.isEmpty }
@@ -176,6 +179,23 @@ struct ComposerKeyTests {
         #expect(field.draft.text == "Go on")
         field.draft.text = "Stop it"; await field.control("w", at: 13)
         #expect(field.draft.text == "Stop ")
+    }
+
+    @Test("In the Manager's line “!” is a sign like any other, and no key changes how freely it works")
+    func manager() async throws {
+        let place = try await TestPlace(); defer { place.remove() }
+        let field = try await field(place); defer { field.close() }
+        field.isManager = true
+        let level = field.settings.level
+        await field.press(18, "!", .shift)
+        #expect(!field.draft.isShell && field.draft.text == "!")
+        await field.erase(); await field.press(48, "\u{19}", .shift)
+        #expect(field.settings.level == level && field.draft.isEmpty)
+        field.isManager = false
+        await field.press(48, "\u{19}", .shift)
+        #expect(field.settings.level != level)
+        #expect(!KeysPanel.signs(.claude).filter { KeysPanel.hasUse($0, isManager: true) }.contains { ["!", "#", "@"].contains($0.key) })
+        #expect(KeysPanel.keys.filter { KeysPanel.hasUse($0, isManager: false) }.count == KeysPanel.keys.count)
     }
 
     @Test("Return runs a command, opens its choices, and takes the one that is marked")

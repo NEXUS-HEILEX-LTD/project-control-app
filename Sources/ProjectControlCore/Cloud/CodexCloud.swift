@@ -163,6 +163,12 @@ public enum CloudTerminal {
     /// Claude Code itself, so that it can ask whether the owner trusts a folder.
     public static func plain(in folder: String, executable: String) -> String? { command(in: folder, executable, []) }
 
+    /// GitHub's own program, which asks there who the owner is and opens the
+    /// page to sign in on.
+    public static func signIn(to executable: String) -> String? {
+        command(in: FileManager.default.homeDirectoryForCurrentUser.path, executable, ["auth", "login", "--hostname", "github.com", "--web"])
+    }
+
     private static func command(in folder: String, _ executable: String, _ arguments: [String]) -> String? {
         guard folder.hasPrefix("/"), executable.hasPrefix("/"), !ApprovalDisplay.visible(folder).hadHidden, !ApprovalDisplay.visible(executable).hadHidden,
               FileManager.default.fileExists(atPath: folder) else { return nil }

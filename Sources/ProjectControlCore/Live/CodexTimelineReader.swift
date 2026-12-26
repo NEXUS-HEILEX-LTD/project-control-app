@@ -51,8 +51,10 @@ struct CodexTimelineReader {
                 return SessionPlanItem(id: String(index), text: text, status: status)
             })]
         case "thread/tokenUsage/updated":
-            guard let tokens = values["tokenUsage"]["last"]["totalTokens"].intValue, tokens > 0 else { return [] }
-            return [.context(SessionContextUse(tokens: tokens, window: values["tokenUsage"]["modelContextWindow"].intValue))]
+            // Before a turn begins it only tells again what was used earlier.
+            let use = values["tokenUsage"], report = SessionUseReport(soFar: .codex(use["total"]), last: turnID == nil ? SessionUse() : .codex(use["last"]))
+            guard let tokens = use["last"]["totalTokens"].intValue, tokens > 0 else { return [] }
+            return [.context(SessionContextUse(tokens: tokens, window: use["modelContextWindow"].intValue)), .used(report)]
         case "thread/name/updated": return values["threadName"].stringValue.map { [.title($0)] } ?? []
         case "thread/settings/updated": return Self.settings(values["threadSettings"])
         case "account/rateLimits/updated":
@@ -151,8 +153,9 @@ struct CodexTimelineReader {
             // An older Codex has what the owner ran as a part of the prompt.
             var words: [String] = [], runs: [SessionUpdate] = []
             for (position, text) in input.compactMap({ $0["text"].stringValue }).enumerated() {
-                if let run = ShellRun.codex(text, id: "\(own ?? id)/run-\(position)", at: date) { runs += entry(.shell(run), id: run.id) } else { words.append(text) }
+                if let run = ShellRun.codex(text, id: "\(own ?? id)/run-\(position)", at: date) { runs += entry(.shell(run), id: run.id) } else { words.append(SessionFacts.removed(from: text)) }
             }
+            words.removeAll(where: \.isEmpty)
             let prompt = TimelinePrompt(text: words.joined(separator: "\n"), attachments: input.count { ["image", "localImage", "localAudio"].contains($0["type"].stringValue) })
             // The service reports it twice, when it starts and when it is done.
             return runs + (words.isEmpty && prompt.attachments == 0 && !runs.isEmpty ? [] : entry(.prompt(prompt), id: own ?? id))

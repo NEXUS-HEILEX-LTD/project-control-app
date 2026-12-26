@@ -308,6 +308,13 @@ public actor CodexHub {
         SessionCommand(name: "review", detail: "Review the changes that are not committed yet", argument: "[what to look for]")
     ]
 
+    /// The servers that the owner set up in Codex. Without an answer nobody could
+    /// say which of them to switch off.
+    func servers() async throws -> [String] {
+        let result = try await request("config/read", .object(["includeLayers": .bool(false)]))
+        return (result["config"]["mcp_servers"].objectValue ?? [:]).keys.sorted()
+    }
+
     /// Folders the owner trusted in Codex itself.
     public func trustedFolders() async -> [String] {
         let result = try? await request("config/read", .object(["includeLayers": .bool(false)]))

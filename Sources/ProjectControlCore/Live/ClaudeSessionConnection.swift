@@ -98,8 +98,10 @@ public actor ClaudeSessionConnection: SessionConnection {
         if !isWorking { continuation.yield(.phase(.starting)) }
         errorText = ""; isEnding = false; isStale = false
         let process = RuntimeProcess(maximumLine: 64 << 20)
+        var wanted = target
+        if wanted.settings.model == nil { wanted.settings.model = usualModel }
         do {
-            try process.launch(executable: configuration.executablePath, arguments: Self.arguments(for: target, sessionID: sessionID),
+            try process.launch(executable: configuration.executablePath, arguments: Self.arguments(for: wanted, sessionID: sessionID),
                 cwd: target.folder, environment: Self.environment(configuration.environment))
         } catch {
             continuation.yield(.phase(.idle))
@@ -107,7 +109,9 @@ public actor ClaudeSessionConnection: SessionConnection {
         }
         listen(to: process)
         do {
-            let answer = try await ask(["subtype": .string("initialize"), "perTaskStopAffordance": .bool(true)], timeout: 90)
+            var hello: [String: RuntimeJSON] = ["subtype": .string("initialize"), "perTaskStopAffordance": .bool(true)]
+            if let words = target.instructions { hello["appendSystemPrompt"] = .string(words) }
+            let answer = try await ask(hello, timeout: 90)
             if Self.needsSignIn(answer["account"]) { throw AgentRuntimeError.signedOut(.claude) }
             if let other = Self.otherAccount(answer["account"]) {
                 throw AgentRuntimeError.unavailable("This session would not use your Claude plan: Claude Code found \(other). Remove it, or sign in to Claude Code with your plan. Then send this again.")
@@ -124,10 +128,18 @@ public actor ClaudeSessionConnection: SessionConnection {
 
     private var isCopy: Bool { if case .copy = target.start { true } else { false } }
 
+    /// What counts where no model was chosen here, if Claude Code does not find
+    /// that by itself: a session that only reads does not see the owner's own
+    /// settings.
+    private var usualModel: String? {
+        target.reading == nil || configuration.environment["ANTHROPIC_MODEL"]?.isEmpty == false ? nil : ReadingOnly.claudeModel(home: home)
+    }
+
     static func arguments(for target: SessionTarget, sessionID: String) -> [String] {
         var arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-            "--include-partial-messages", "--replay-user-messages", "--permission-prompt-tool", "stdio",
-            "--permission-mode", target.settings.level.claudeMode]
+            "--include-partial-messages", "--replay-user-messages"]
+        if let folders = target.reading { arguments += ReadingOnly.claude(folders.filter(isThere)) }
+        else { arguments += ["--permission-prompt-tool", "stdio", "--permission-mode", target.settings.level.claudeMode] }
         switch target.start {
         case .new: arguments += ["--session-id", sessionID]
         case let .resume(id): arguments += ["--resume", id]
@@ -137,13 +149,18 @@ public actor ClaudeSessionConnection: SessionConnection {
         }
         if let model = target.settings.model { arguments += ["--model", model] }
         if let effort = target.settings.effort { arguments += ["--effort", effort] }
+        guard target.reading == nil else { return arguments }
         // Without this Claude Code refuses to switch to full access later.
         if target.allowsFullAccess { arguments.append("--allow-dangerously-skip-permissions") }
         // Settings, hooks, and servers of a folder nobody vouched for could
         // run programs before the first question.
         if !target.isTrusted { arguments += ["--setting-sources", "user"] }
+        // One that is gone would keep Claude Code from starting.
+        for folder in target.folders where isThere(folder) { arguments += ["--add-dir", folder] }
         return arguments
     }
+
+    private static func isThere(_ folder: String) -> Bool { folder.hasPrefix("/") && FileManager.default.fileExists(atPath: folder) }
 
     /// Claude Code says as it starts that nobody is signed in, or that somebody
     /// is with a Claude Console account, which would be billed. A sign-in that
@@ -258,7 +275,8 @@ public actor ClaudeSessionConnection: SessionConnection {
     private func asked(_ message: RuntimeJSON) {
         guard let id = message["request_id"].stringValue else { return }
         let raw = message["request"]
-        guard let request = ClaudeRequests.request(id, raw, folder: target.folder) else {
+        // One that only reads asks for nothing, and nobody is there to allow it.
+        guard target.reading == nil, let request = ClaudeRequests.request(id, raw, folder: target.folder) else {
             // A dialog this app cannot show must stay unanswered, as documented.
             guard raw["subtype"].stringValue != "request_user_dialog" else { return }
             try? process?.post(.object(["type": .string("control_response"), "response": .object([
@@ -300,7 +318,7 @@ public actor ClaudeSessionConnection: SessionConnection {
     static func message(_ prompt: SessionPrompt) -> RuntimeJSON {
         // The prompt itself stays last: only there does Claude Code look for a
         // command such as /compact.
-        var content = prompt.runs.map { RuntimeJSON.object(["type": .string("text"), "text": .string($0.claudeText)]) }
+        var content = ((prompt.facts.map { [SessionFacts.wrapped($0)] } ?? []) + prompt.runs.map(\.claudeText)).map { RuntimeJSON.object(["type": .string("text"), "text": .string($0)]) }
         content += prompt.pictures.map { picture in
             RuntimeJSON.object(["type": .string("image"), "source": .object([
                 "type": .string("base64"), "media_type": .string(picture.type), "data": .string(picture.data.base64EncodedString())
@@ -365,7 +383,9 @@ public actor ClaudeSessionConnection: SessionConnection {
     private func isStillWorking(_ generation: Int) -> Bool { generation == self.generation && isWorking && reader.wasStopped }
 
     public func change(_ settings: SessionSettings) async throws {
+        var settings = settings
         let old = target.settings
+        if target.reading != nil { settings.level = old.level }
         guard settings != old else { return }
         guard settings.level != .full || target.allowsFullAccess else {
             throw AgentRuntimeError.unavailable("Full access is switched off in Settings.")
@@ -377,7 +397,7 @@ public actor ClaudeSessionConnection: SessionConnection {
             target.settings.level = settings.level
         }
         if settings.model != old.model {
-            _ = try await ask(["subtype": .string("set_model"), "model": .string(settings.model ?? "default")])
+            _ = try await ask(["subtype": .string("set_model"), "model": .string(settings.model ?? usualModel ?? "default")])
             target.settings.model = settings.model
         }
         if settings.effort != old.effort {
@@ -390,10 +410,20 @@ public actor ClaudeSessionConnection: SessionConnection {
     /// What the owner decided in Settings or about the folder since. It counts
     /// from the next start on, so a quiet process ends now.
     public func allow(fullAccess: Bool, trust: Bool) async {
-        guard target.allowsFullAccess != fullAccess || target.isTrusted != trust else { return }
+        guard target.reading == nil, target.allowsFullAccess != fullAccess || target.isTrusted != trust else { return }
         target.allowsFullAccess = fullAccess; target.isTrusted = trust
         if !fullAccess, target.settings.level == .full { try? await change(SessionSettings(model: target.settings.model, effort: target.settings.effort, level: .ask)) }
         if !isWorking { await sleep() }
+    }
+
+    /// Claude Code takes these folders when it starts, so it starts again.
+    public func read(in folders: [String]) async {
+        try? await preparation?.value
+        guard target.reading != nil, target.reading != folders else { return }
+        target.reading = folders
+        guard process != nil else { return }
+        isStale = true
+        if !isWorking { await sleepIfQuiet() }
     }
 
     public func rename(_ title: String) async throws {

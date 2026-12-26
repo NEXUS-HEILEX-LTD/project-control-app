@@ -123,7 +123,7 @@ public struct PortfolioToday: Equatable, Sendable {
         projects: [ProjectSnapshot], workspaces: [PersistedWorkspaceIdentity],
         aliases: [ProjectCanonicalAlias] = [], repositories: [String: RepositoryStatus] = [:],
         sessions: [AgentSessionRecord] = [], tasks: [PlanningTask] = [], state: SessionListingState,
-        folders: [String]? = nil, now: Date = Date(), calendar: Calendar = .current
+        folders: [String]? = nil, origins: CopyOrigins = CopyOrigins(), now: Date = Date(), calendar: Calendar = .current
     ) {
         let registry = IdentityRegistry(aliases: aliases)
         let projects = folders.map { folders in
@@ -133,7 +133,7 @@ public struct PortfolioToday: Equatable, Sendable {
             return projects.filter { covered.contains($0.id) && $0.presence != .absent }
         } ?? projects
         let matcher = SessionProjectMatcher(projects: projects, workspaces: workspaces, aliases: aliases, state: state,
-            ownerFolders: folders ?? [])
+            ownerFolders: folders ?? [], origins: origins)
         let listed = sessions.filter { !state.hidden.contains($0.id) }.sorted(by: Self.isBefore)
 
         var placed: [ProjectID: [AgentSessionRecord]] = [:]

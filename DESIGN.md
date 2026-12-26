@@ -1,7 +1,9 @@
 # Project Control Product and System Design
 
 Status: a command center for both tools, 2026-12-23, that also takes commands to all
-projects at once, and lets sessions run in the cloud of either tool, since 2026-12-25. The
+projects at once, and lets sessions run in the cloud of either tool, since 2026-12-25. Since
+2026-12-26 any number of sessions can work on one project, each on a branch of its own that
+comes home with a click or as a pull request, and prompts can run at set times. The
 evidence foundation of the first milestones
 remains; [PERSONAL_WORKSPACE.md](Docs/PERSONAL_WORKSPACE.md)
 defines the session, planning, token, and delivery contracts.
@@ -12,9 +14,10 @@ Project Control is one private, local macOS app that brings Codex and Claude Cod
 together: the place where its owner commands, follows, and manages every project they
 work on with the two tools. The owner writes prompts here, for any project and to either
 tool, as they would in Codex or in Claude Code, and sees in one place what neither tool
-shows of the other. One sentence can also go to all projects: the Manager finds out which
-ones it is meant for, and each of those gets a session that works until it is done or needs
-the owner. The app answers:
+shows of the other. Above all projects stands the Manager, a conversation that knows how each
+of them stands, looks into their folders, answers, and hands out the work. So one sentence can
+go to all projects: the Manager finds out which ones it is meant for, and each of those gets a
+session that works until it is done or needs the owner. The app answers:
 
 1. What is running, what waits for the owner, and what changed, in both tools?
 2. What should happen next, and in which projects and tool? The owner says so, in a prompt
@@ -30,9 +33,10 @@ interfaces their makers document, with the owner's own sign-in and settings; the
 stay in the tools' own stores. A session runs on this Mac, or, where the owner chooses that,
 in the cloud of its tool. Around them stand personal planning, a truth and continuity
 layer that aggregates facts and explains uncertainty, and a small read-only public
-interface. Work starts when the owner sends something, and what a command to all projects
-starts goes on in rounds that the owner can count and end. Permissions remain the owner's
-decisions. Planning proposals require reviewed application.
+interface. Work starts when the owner sends something, or when a prompt that they scheduled
+is due, and what a command to all projects starts goes on in rounds that the owner can count
+and end. Permissions remain the owner's decisions. Planning proposals require reviewed
+application.
 
 Two switches, both off by default, decide whether Project Control starts either tool.
 While both are off it does not look for, check, or start them. "Connect" on Home turns on
@@ -40,8 +44,8 @@ both.
 
 - The **session list** asks the two tools which sessions exist and what they are
   doing. It only lists: no prompt, no resume, no change to a session.
-- **Working in sessions** runs the tools for what the owner sends, and for the Manager.
-  Turning it off stops the sessions that work here, after asking.
+- **Working in sessions** runs the tools for what the owner sends or scheduled, and for the
+  Manager. Turning it off stops the sessions that work here, after asking.
 
 ### Success criteria
 
@@ -59,6 +63,11 @@ both.
   key, and then sees on one page how far each of them is.
 - As many sessions work at the same time as the Mac has room for, a hundred if need be, and
   the app stays as quick as with one. No number is built in.
+- Several of them can work on the same project without getting in each other's way: each on a
+  branch and in a folder of its own. The owner takes the work in with one click, or sends it
+  to GitHub as a pull request and follows it from here until it is merged.
+- What every session of a project should keep to and know is said once. What the sessions
+  find out, propose, and ask each other comes to the owner, who decides with one click.
 - Where the owner wants it, the work needs neither this Mac nor the app: it runs in the
   cloud of either tool, is followed here, and comes home as a branch.
 - A session is never lost to Project Control: it stays in its tool, and opens there too.
@@ -83,14 +92,17 @@ both.
 
 - Replacing GitHub, Linear, or Jira.
 - Being a coding agent of its own. The tools decide how they work; Project Control adds
-  no model and no billing. The only prompts of its own are those of a command to all
-  projects, and the owner can read each of them before it goes out.
+  no model and no billing. The prompts of its own are few: those of a command, what the
+  checks and reviewers of a pull request found, a conflict to solve, the question of another
+  project, and the question what comes next. The owner asked for each of them or allowed it,
+  and each stands in its session word for word.
 - Editing provider-owned databases, transcripts, or task metadata behind the tools' backs.
-- Work that no prompt and no command of the owner asked for, schedules, team
+- Work that no prompt, command, or schedule of the owner asked for, team
   collaboration, cloud sync, external task tracking, and the screens the tools draw for
   themselves, such as their settings.
 - A cloud of its own, or a private way into a maker's. Only what the installed tools offer
   for it is used, and what they do not offer is said.
+- An app for the phone, and work while this Mac sleeps other than in the tools' clouds.
 - Silently accepting approvals, or starting work because a planning proposal was applied.
 - Calculating a fictional completion percentage from chat activity.
 - Declaring a project safe, complete, or release-ready without current evidence.
@@ -119,12 +131,27 @@ both.
 - Connect or disconnect a Codex, Claude, or agent loop source.
 - Send a prompt, answer a request, or stop a turn. A task's text and what one tool hands
   to the other are typed in; the owner reads them and sends them.
+- Ask the Manager something. It then reads in the folders of the projects, and what it reads
+  goes to the provider of its tool. It changes nothing.
 - Give a command to all projects, and start what the Manager made of it: which projects,
   with which words and tool, how freely, how many at once, and for how many rounds. Let
   such plans start without being shown first.
 - Let sessions run in the cloud of a tool, after reading what leaves this Mac, and then
   choose it for a prompt or a command. Let Claude Code send a repository there from this Mac.
 - Bring the branch of such a session home, and open it.
+- Let a session work on a branch of its own, for one prompt or as a rule of its project. Take
+  its work into the project's branch, keep only the branch, or throw all of it away.
+- Send such a branch to GitHub as a pull request, send later commits there, and merge it, at
+  once or as soon as GitHub's rules allow it. Tell a pull request to repair itself: then its
+  session gets what failed and what people who work on the repository wrote, and its new
+  commits go to GitHub, up to five times in a row.
+- Give a session the words of somebody who does not work on the repository, one by one.
+- Schedule a prompt for a project or for all of them, change it, and end it.
+- Say what a project's sessions are told and start with, and which further folders they may
+  use. Keep what a session wants later ones to know, or let that be kept without asking.
+- Let a session ask another project something, once or from now on.
+- Start what a session proposes to do next.
+- Pause a project, so that nothing begins or goes on there by itself, and resume it.
 - Trust a folder, so that the project's own settings, hooks, and servers may run.
 - Sign in to a tool, or change its account.
 - Allow an action once, or from now on in a way the tool offers. Allow full access at all,
@@ -146,8 +173,8 @@ observation, and remain reversible where the external system permits it.
 
 - Accept OS, provider, security-scan, release, payment, or deployment approval.
 - Modify provider internals, bypass provider controls, or scrape secrets.
-- Start work without a prompt or a command from the owner, or write into a session that is
-  in use somewhere else.
+- Start work without a prompt, a command, or a schedule of the owner, or write into a
+  session that is in use somewhere else.
 - Give a session full access by itself, carry it over to another session, or give it to
   the sessions of a command to all projects.
 - Apply planning proposals without review.
@@ -155,11 +182,21 @@ observation, and remain reversible where the external system permits it.
   gave back unread goes out again, and a turn that failed is followed by "Go on where you
   stopped": twice each, a little later, and then it is the owner's.
 - Go on with a command to all projects after a restart, or beyond its rounds, until the
-  owner says so.
+  owner says so. After a restart only two things go on without a click, and the owner can
+  switch off each: scheduled prompts, and sessions that wait for a plan to open again.
+- Let projects write to each other without end. Also where the owner always allows it, only
+  five questions an hour go from one project to another without a click.
 - Choose the cloud. It is never the default and never remembered, and where only the words of
   a command ask for it, the plan is shown first.
-- Commit, push, merge two lines of work, or delete anything in Git.
-- Send external messages or publish artifacts.
+- Commit, push, merge two lines of work, or delete anything in Git without the owner's
+  click. Two things follow from an earlier one: a pull request that they told to repair
+  itself sends its commits to its own branch, and a branch that was made for a session goes,
+  with its folder, when it has nothing that the project does not have and nobody has used it
+  for a week. No other branch is ever deleted, nothing is pushed with force, and changes in
+  the project's folder that are not committed are never touched.
+- Give a session what strangers wrote on GitHub.
+- Write on GitHub in the owner's name, beyond the title and the text of a pull request that
+  they saw first, send other messages, or publish artifacts.
 - Convert missing, failed, or partial source data into a success or absence
   claim.
 
@@ -172,6 +209,8 @@ flowchart LR
     T -->|"only where the owner chose it"| Y["The tools' clouds"]
     Y -->|"a branch with commits"| H["GitHub"]
     H --> G
+    G -->|"a branch and a folder of its own"| R["The project's repository"]
+    R -->|"a pull request, when the owner says so"| H
     T --> U
     G --> O
     A["User-approved folders"] --> D["Bounded discovery adapters"]
@@ -208,11 +247,15 @@ ended becomes an observation.
 | Live sessions (`SessionConnection`) | Carry prompts, answers, and settings to a tool, and what it does back, in one form for both | Opt-in (off by default); one Claude Code process per session over streaming JSON, one Codex app-server for all threads; the tools' own permission levels under common names; live-account acceptance by two opt-in tests |
 | Command center | Hold the open sessions, the prompt on Home, folder trust, and the owner's choices, and feed the lists first-hand | Conversations in memory only; choices and unsent text in the encrypted checkpoint |
 | Sessions in the cloud (`Cloud`) | Let a tool start a session in its maker's cloud, send it more, follow its branch on GitHub, and bring that home | Only after the owner read what leaves this Mac, once for each tool; the tools' own documented commands and the owner's own Git; tested with stand-ins and up to the sign-in of the real tools, not yet in a real cloud ([details](Docs/CLOUD_SESSIONS.md)) |
-| Commands to all projects (`Fleet`) | Ask the Manager which projects a command is meant for, start a session in each, let it go on in rounds until it is done or needs the owner, and say how far all of it is | The rules (`Mission`, `FleetPlan`, `MacRoom`) are values without a clock or a tool of their own and are tested as such; how it stands is in the encrypted checkpoint, and nothing goes on by itself after a restart |
+| Own branches (`Copies`) | Make a branch and a folder for one session, read what is done there, and take it into the project's branch | The owner's own Git, in folders they trust and without hooks. The project's folder only ever moves forward to a commit that is complete, so Git never stands in the middle of a merge there; tested against real repositories |
+| Pull requests (`PullRequest`, `GitHubTool`) | Send a branch to GitHub, open a pull request, follow its checks and reviews, give its session what is to be repaired, and merge exactly what the owner saw | GitHub's own program `gh` with the owner's sign-in, which the app never sees; without it, GitHub's page in the browser. Tested with a stand-in, not yet with a real pull request |
+| What a project's sessions are told and say (`Context`) | Instructions, what they remember, further folders, scheduled prompts, sessions that wait for a plan, questions between projects, proposals, and tokens by session | In the encrypted checkpoint. Told beside the prompts through the tools' own ways for it; what sessions say comes as lines of their answers, and nothing of it acts without the owner unless they said so |
+| The Manager (`ManagerBrief`, `ManagerConversation`, `ReadingOnly`) | One conversation about all projects, or about one: a session that is kept to reading, is told with every message how things stand, and ends its answer with a plan where something is to be done | Opt-in with the sessions (off by default). Each tool keeps it to reading by its own means, and that was tried with both real tools and a made-up model. The texts lie in the tool's store; the encrypted checkpoint has where they are and what the app itself said there |
+| Commands to all projects (`Fleet`) | Take the Manager's plan, start a session in each project of it, let it go on in rounds until it is done or needs the owner, and say how far all of it is. The same for one project, cut into pieces that each get a branch of their own | The rules (`Mission`, `FleetPlan`, `MacRoom`) are values without a clock or a tool of their own and are tested as such; how it stands is in the encrypted checkpoint, and nothing goes on by itself after a restart |
 | SwiftUI app | Home, sessions, projects, tasks, tokens, manager, attention, evidence, relationships, reports, sources | Detailed truth/evidence/session views, identity actions, owner gate/blocker/relationship decisions recorded as manual observations, bounded imports, continuity previews, source diagnostics, backup, and recovery implemented |
 | Snapshot writer | Redact and cap the agent-readable representation | Implemented |
 | MCP server | Serve four paginated read-only tools | Implemented |
-| AgentRuntime | Readiness of both tools and the Manager's conversations | Opt-in (off by default); planning only: no tools, servers, or hooks, and every request refused |
+| AgentRuntime | Readiness of both tools and the conversations under Plans | Opt-in (off by default); planning only: no tools, servers, or hooks, and every request refused |
 | TokenUsageProvider | Coherent metrics, reconciliation, attribution | An extra: only a build with the token companion, a separate program that is not part of the open source project, has the Tokens page. Opt-in, loopback, partial/stale coverage |
 | ProjectPlanRepository | Atomic goals, tasks, milestones and dependencies | Encrypted additive checkpoint, graph validation, audit history |
 | ManagerProposalService | Grounded proposals and selected application | Read-only context scoped to the conversation's project and shown before sending, schema/reference validation, stale-review checks |
@@ -311,9 +354,16 @@ project yet". A project named in its title is offered, never assigned.
 - Git runs without a shell, with a fixed executable and command set, disabled
   hooks/helpers/lazy fetches, neutralized repository filters, and a deny-write
   sandbox.
-- For sessions in the cloud Git needs the owner's own way to GitHub, so it runs with their
-  settings: only in folders they trust, without hooks, and for nothing but the branches of
-  those sessions.
+- For branches of their own, sessions in the cloud, and pull requests, Git needs the owner's
+  files and their own way to GitHub, so it runs with their settings: only in folders they
+  trust, without hooks, and for nothing but the branches of those sessions and the one they
+  go into.
+- What others wrote on GitHub is no order. It is shown as plain text, goes to a session only
+  between two marks that its writer cannot have known, and by itself only where its writer
+  works on the repository.
+- What a session says for this app is untrusted too. Before a note reaches later sessions, a
+  question another project, or a proposal a new session, the owner reads it, unless they have
+  said for that project that they need not.
 - Sensitive database fields use authenticated encryption bound to their table,
   column, row identity, and every plaintext field that changes the encrypted
   value's project, source, revision, trust, timing, or correction semantics.
@@ -361,9 +411,12 @@ project yet". A project named in its title is offered, never assigned.
 - the first page, and it says how things stand: the requests that wait, ready to be
   answered there, sessions that work, projects by last activity, next tasks, plan use, and
   sessions without a project;
+- what sessions want to ask other projects stands there as well, to be allowed or not, and
+  a scheduled prompt that could not run says why;
 - at its foot is the command line: all projects or chosen ones, tool, prompt, Return;
-- a command to all projects has its place here until it is put away: first what the Manager
-  makes of it, then how far it is;
+- what the owner asks the Manager here has its place until it is put away: its steps while it
+  looks, its answer or its plan, and then how far the command is. A click opens the
+  conversation;
 - a session "needs you" when its tool reports a question or permission request, or
   when its last turn ended and the owner has not seen the result yet;
 - every row opens its session here;
@@ -375,9 +428,9 @@ project yet". A project named in its title is offered, never assigned.
 
 ### The command line
 
-- the same line at the foot of Home, of every project, and of every session, so that it
-  never moves. In a session it goes on there. Anywhere else it starts one, and says in
-  which project and with which tool;
+- the same line at the foot of Home, of every project, of every session, and of the Manager, so
+  that it never moves. In a conversation it goes on there. Anywhere else it starts one, and says
+  in which project and with which tool;
 - a prompt needs nothing more than its words. A sign at the start makes something else of
   the line: `/` a command, `!` a command for the owner's own shell, `#` another project.
   `@` names a file, and `$` a skill of Codex. A question mark in the empty line shows the
@@ -405,6 +458,30 @@ project yet". A project named in its title is offered, never assigned.
   that later;
 - a prompt can go to another project, or to several, while the owner stays where they are.
   The line says where it will go before it goes.
+
+### The Manager
+
+- it stands right below Home, because everything can be run from there: one conversation about
+  all projects, with the transcript and the line that every session has. What it looks up is
+  shown step by step, and the answer as it is written. Each project has the same on a tab of its
+  own;
+- nothing is silent. Every message gets an answer, or a line that says why there is none, with
+  the one button that helps. Home shows the same on a card for what was asked there;
+- it is told with every message how things stand, and it looks into the folders for the rest. It
+  only reads. What it wants to have done it hands to the app as a plan, and the owner starts that:
+  with the button, with a key, or with the words "start it". Those count for the plan that was
+  said last, and not while the Manager still writes. Where the button would ask something first,
+  words do not start it, and the plan says why;
+- an empty page has a few things to begin with. A click puts the words into the line, and the
+  owner sends them;
+- the projects that an answer names stand below it, one click away;
+- what becomes of a command is said there by the app itself, from the reports of the sessions:
+  done, needs you, failed, each with a way to it. These lines have signs of their own, so that
+  nobody takes them for the Manager's words;
+- the owner's words stay their own. What the app tells the Manager along with them is not shown
+  as theirs, and the menu of the page shows all of it;
+- planning goals and tasks has a page of its own behind this one, Plans. There the Manager reads
+  the plan and nothing else.
 
 ### Commands to all projects
 
@@ -438,7 +515,72 @@ project yet". A project named in its title is offered, never assigned.
 - what a session cannot decide it asks in a few words, and the owner answers on Home, lets
   it go on without an answer, or leaves it;
 - it can be paused, stopped, and gone on with, as a whole and for each project. After a
-  restart it waits for the owner's word.
+  restart it waits for the owner's word;
+- the Manager of one project can cut a command into pieces that do not need each
+  other, and each piece gets a session, on a branch of its own where that can be. The plan is
+  shown first, and what the sessions did goes into the project's branch with one click.
+
+### Branches of their own
+
+- beside the tool stands where the next session runs: in the project's folder, on a branch
+  of its own, or in the cloud. Where another session works in the folder right now, the line
+  offers a branch;
+- such a session has a second checkout of the repository in a folder outside of the project,
+  so what it does changes nothing there. It begins with the last commit of the open branch,
+  and the line says what it does not have: files that are changed and not committed. Files
+  that Git ignores come along where the project's `.worktreeinclude` names them;
+- above its command line stands what it has done, in commits, files, and lines, and beside
+  the conversation every change since the branch began. Then there is one button that says
+  what happens: take the work into the branch that is open in the project;
+- a window says first what goes in and how, with its own commits or as one. Where both sides
+  changed the same places nothing is changed at all, and its session can solve it on its own
+  branch. The project's folder never stands in the middle of a merge;
+- throwing work away asks first and says what is lost. Before the folder of a branch goes,
+  the conversation is safe: it stays in the list, and gets its folder again when the owner
+  goes on with it.
+
+### Pull requests
+
+- the same work can go to GitHub instead. A window shows the title and the text, drafted from
+  what the session said, the branch it goes into, and who can read it. It also says when
+  commits of the project go along that GitHub does not have yet;
+- its row stands with the session: the number, the title, and in one line how it stands, from
+  "its checks run" to what somebody has to do. The lists show the same as a small sign;
+- its session can repair what failed and answer what reviewers want, with one click or by
+  itself where the owner said so. After five times in a row it waits for the owner;
+- merging shows how, and up to which commit. GitHub refuses it when somebody added something
+  since. Where checks still run, GitHub can merge it as soon as its own rules allow;
+- without GitHub's program the owner finishes the pull request on GitHub's page, and the app
+  says what that program would add.
+
+### What sessions are told, and what they say
+
+- each project has a page, Setup: the owner's instructions for every new session, what the
+  sessions remember, the tool, model, and place they start with, further folders they may
+  use, scheduled prompts, what goes on by itself, and what each session has used. At its foot
+  stands word for word what a new session is told;
+- a session that learns something lasting proposes one sentence. It stands on Setup until the
+  owner keeps it or not, or is kept at once where they said so;
+- what a session proposes to do next stands on the project's page, with the session's own
+  words. One click starts it, all of them can start together, each on a branch of its own,
+  and one can become a task or a scheduled prompt instead. The owner can also ask for such
+  proposals: then a session looks at the project and changes nothing;
+- a session can ask another project a question. A card shows the words, who asks, and whom:
+  don't allow, always allow, or allow once. The answer goes back to the session that asked;
+- these lines are written by the sessions at the end of their answers. The app shows them as
+  what they are, and never acts on one that stands in code or in a quotation.
+
+### Prompts at set times
+
+- a prompt can run once at a time, every so many hours, every day, from Monday to Friday, or
+  every week, for one project or for all of them through the Manager;
+- it runs while the app is open and the Mac is awake, and the app says so where it is
+  written. One that was missed runs once when the app is back, or not at all if the owner
+  wants that. One whose last run still works is left out, and says so;
+- a session that stopped because the plan was used up goes on when it opens again. The page
+  says when, and has a button to go on now and one to leave it;
+- pausing a project stops what works there, and nothing begins there by itself until the
+  owner resumes it. What they write themselves still goes out.
 
 ### Sessions in the cloud
 
@@ -527,13 +669,18 @@ project yet". A project named in its title is offered, never assigned.
 - searchable list, most recently active first, with branch, how busy each of the
   last 14 days was (30 where there is room, 7 where there is little, so that names stay
   whole), uncommitted files, and last activity;
-- a project is one place with a line of tabs: Overview, the sessions at hand there, and
-  Evidence. The line stands above each of them, so going from one to the next moves
+- a project is one place with a line of tabs: Overview, the sessions at hand there, Setup,
+  and Evidence. The line stands above each of them, so going from one to the next moves
   nothing. A tab keeps its place whatever happens in it, and a new one comes last;
-- Overview shows its goal, what its sessions ask, branch and distance from the remote,
-  sessions from both tools, new commits, and tasks, with the command line at the
+- Overview shows its goal, what its sessions ask and propose, branch and distance from the
+  remote, sessions from both tools, new commits, and tasks, with the command line at the
   foot. Source timeline, evidence, delivery stage, gate, blocker, and identity confidence
   are on Evidence;
+- its sessions stand in groups, by what comes next: ready for review, waiting for the owner,
+  working, on its way in on GitHub, idle, and resolved. A session moves by itself: into
+  review when its branch has work that the project does not have, and to resolved when that
+  went in, or after a week in which nobody needed it. The owner can say so sooner, and open
+  it again;
 - what can be done with a project is in one menu, the same wherever it is listed: a new
   session or task, its goal, its name here, pinned or hidden, and its folder in the Finder,
   a terminal, or an editor;

@@ -17,6 +17,8 @@ struct ComposerContext {
     var toolModel: String?
     var toolEffort: String?
     var context: SessionContextUse?
+    /// Tokens of the whole session so far.
+    var use: SessionUse?
     var isWorking = false
     var placeholder: String
     /// Earlier prompts, for the up arrow, oldest first.
@@ -27,6 +29,9 @@ struct ComposerContext {
     var showsModel = true
     /// The Manager reads it, and divides it among all projects.
     var isForAll = false
+    /// It is the conversation with the Manager itself. It only looks, so there is
+    /// no level to choose, and it runs in no folder of the owner's.
+    var isManager = false
     /// It runs in the cloud, which has its own rules and its own model.
     var isInCloud = false
     var allowsFullAccess = false
@@ -240,7 +245,7 @@ struct Composer: View {
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
                     PromptEditor(text: Binding(get: { draft.line }, set: { edited($0) }), caret: $caret, handle: handle,
-                        label: draft.isSearching ? "Find what you wrote before" : draft.isShell ? "Command for your shell" : context.isForAll ? "Command to all projects" : "Prompt for \(context.provider.displayName)",
+                        label: draft.isSearching ? "Find what you wrote before" : draft.isShell ? "Command for your shell" : context.isManager ? "Message to the Manager" : context.isForAll ? context.staysHere ? "Command to the Manager of this project" : "Command to all projects" : "Prompt for \(context.provider.displayName)",
                         isCode: draft.isShell,
                         press: { key in
                             let isDone = press(key)
@@ -262,7 +267,7 @@ struct Composer: View {
         .onDrop(of: [.fileURL, .image], isTargeted: $isTarget) { providers in drop(providers) }
         .overlay(alignment: .topLeading) {
             Group {
-                if !suggestions.isEmpty { list(suggestions) } else if showsKeys { KeysPanel(provider: context.provider) { showsKeys = false } }
+                if !suggestions.isEmpty { list(suggestions) } else if showsKeys { KeysPanel(provider: context.provider, isManager: context.isManager) { showsKeys = false } }
             }.alignmentGuide(.top) { $0[.bottom] + 6 }
         }
         .zIndex(1)
@@ -309,15 +314,17 @@ struct Composer: View {
                 if let shell = context.shell { ShellChip(root: shell.root, folder: shell.folder, count: shell.count) { draft.endShell(); handle.focus() } }
             } else {
                 if !context.isInCloud {
-                    LevelMenu(level: context.settings.level, provider: context.provider, allowsFullAccess: context.allowsFullAccess, isForAll: context.isForAll) {
-                        var next = context.settings; next.level = $0; context.change(next)
+                    if !context.isManager {
+                        LevelMenu(level: context.settings.level, provider: context.provider, allowsFullAccess: context.allowsFullAccess, isForAll: context.isForAll) {
+                            var next = context.settings; next.level = $0; context.change(next)
+                        }
                     }
                     if context.showsModel { ModelMenu(context: context) }
                 }
                 if !context.runs.isEmpty { RunsChip(runs: context.runs, listener: context.showsModel ? ToolTag.shortName(context.provider) : "Both tools", share: context.share) }
             }
             Spacer(minLength: 8)
-            if let use = context.context { ContextRing(use: use).padding(.trailing, 4) }
+            if let use = context.context { ContextRing(use: use, all: context.use).padding(.trailing, 4) }
             if context.isWorking {
                 Button(action: context.stop) {
                     Image(systemName: "stop.fill").font(.system(size: 11, weight: .bold)).frame(width: 28, height: 28)
@@ -399,10 +406,12 @@ struct Composer: View {
         Menu {
             Button("Add pictures or files…", action: choosePictures)
             Divider()
-            Button("Name a file  @") { insert("@") }
+            if !context.isManager { Button("Name a file  @") { insert("@") } }
             Button("Use a command  /") { insert("/") }.disabled(!draft.text.isEmpty)
-            Button("Run a shell command  !") { _ = draft.beginShell(); handle.focus() }.disabled(!draft.isEmpty)
-            Button("Send to another project  #") { insert("#") }.disabled(!draft.text.isEmpty)
+            if !context.isManager {
+                Button("Run a shell command  !") { _ = draft.beginShell(); handle.focus() }.disabled(!draft.isEmpty)
+                Button("Send to another project  #") { insert("#") }.disabled(!draft.text.isEmpty)
+            }
             Divider()
             Button("Find what you wrote before  ⌃R") { search() }
             Button("Keys and signs  ?") { showsKeys = true; handle.focus() }
@@ -596,7 +605,7 @@ struct Composer: View {
             return true
         case .search: search(); return true
         case .help: showsKeys.toggle(); return true
-        case .shell: return draft.beginShell()
+        case .shell: return !context.isManager && draft.beginShell()
         case .deleteBack:
             guard draft.isShell else { return false }
             draft.endShell()
@@ -612,7 +621,7 @@ struct Composer: View {
             if draft.line.isEmpty { draft.endShell() } else { write("") }
             return true
         case .escape: return escape()
-        case .backTab where draft.isShell: return true
+        case .backTab where draft.isShell || context.isManager: return true
         case .backTab:
             let levels = PermissionLevel.everyday
             var next = context.settings
@@ -868,6 +877,7 @@ struct ModelMenu: View {
 /// How full the session's memory is.
 struct ContextRing: View {
     let use: SessionContextUse
+    var all: SessionUse?
     var body: some View {
         if let share = use.share {
             let color = share >= 0.9 ? Palette.failed : (share >= 0.75 ? Palette.needsYou : Color.secondary)
@@ -878,7 +888,7 @@ struct ContextRing: View {
                 }.frame(width: 14, height: 14)
                 Text("\(Int((share * 100).rounded()))%").font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary)
             }
-            .help("\(use.tokens.formatted()) of \((use.window ?? 0).formatted()) tokens of its memory are in use. /compact makes room.")
+            .help("\(use.tokens.formatted()) of \((use.window ?? 0).formatted()) tokens of its memory are in use. /compact makes room." + (all.map { "\n\(TokenText.words($0))" } ?? ""))
             .accessibilityElement(children: .ignore).accessibilityLabel("\(Int((share * 100).rounded())) percent of the session's memory in use")
         }
     }

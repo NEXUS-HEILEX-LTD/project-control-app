@@ -25,9 +25,10 @@ enum RunText {
     }
 }
 
-/// Planning across projects: the owner asks, the Manager answers from the plans
-/// it is shown, and proposes changes the owner picks from. It cannot read or
-/// change files.
+/// Plans across projects: the owner asks about goals and tasks, the Manager
+/// answers from the plans it is shown, and proposes changes the owner picks from.
+/// Here it cannot read or change files. The conversation in which it looks into
+/// the projects is `ManagerPage`.
 struct ManagerView: View {
     @ObservedObject var workspace: WorkspaceModel
     let center: CommandCenter
@@ -35,6 +36,8 @@ struct ManagerView: View {
     /// Gives a command to all projects, or shows the line for one. Returns why
     /// not.
     var command: (String) -> String? = { _ in nil }
+    /// Leads to the conversation.
+    var back: (() -> Void)?
     @State private var showNew = false
     @State private var prompt = ""
     @State private var modelID = ""
@@ -54,13 +57,18 @@ struct ManagerView: View {
             }
         }
         .background(Palette.canvas)
-        .navigationTitle("Manager")
+        .navigationTitle("Plans")
         .toolbar {
+            if let back {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Back to the Manager", systemImage: PortfolioSection.manager.systemImage, action: back).help("The conversation, in which it looks into your projects (Command-[)").accessibilityIdentifier("project-control.plans.back")
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button("New plan", systemImage: "square.and.pencil") { showNew = true }.disabled(!workspace.isReady || !workspace.engineAccessEnabled)
             }
         }
-        .accessibilityIdentifier("project-control.view.manager")
+        .accessibilityIdentifier("project-control.view.plans")
         .sheet(isPresented: $showNew) { NewPlanSheet(workspace: workspace, center: center) }
         .onChange(of: workspace.selectedConversationID) { prompt = ""; modelID = ""; takeBack() }
         .onChange(of: workspace.returnedQuestion, initial: true) { takeBack() }
@@ -71,18 +79,11 @@ struct ManagerView: View {
             VStack(spacing: 18) {
                 Image(systemName: "map").font(.system(size: 34, weight: .medium)).foregroundStyle(Palette.live)
                 VStack(spacing: 6) {
-                    Text("Let the Manager run your projects").font(.title2.weight(.semibold))
-                    Text("Say on Home what should be done, such as “finish all projects that have no first release”. The Manager finds out which ones you mean, starts a session in each, and stays with them until they are done.")
+                    Text("Plan goals and tasks").font(.title2.weight(.semibold))
+                    Text("Ask for priorities or for a breakdown into tasks. The Manager proposes changes to your plan, and you choose which ones to apply. It reads only the plan here, and no files.")
                         .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 460)
-                    Text("Or plan with it first: ask for priorities or a breakdown into tasks, and choose which of its changes to apply.")
-                        .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 460).padding(.top, 4)
                 }
-                if workspace.engineAccessEnabled {
-                    HStack(spacing: 10) {
-                        Button("Start planning") { showNew = true }
-                        Button("Command all projects") { workspace.error = command("") }.buttonStyle(.borderedProminent).accessibilityIdentifier("project-control.manager.command-all")
-                    }.controlSize(.large).disabled(!workspace.isReady)
-                }
+                if workspace.engineAccessEnabled { Button("Start planning") { showNew = true }.buttonStyle(.borderedProminent).controlSize(.large).disabled(!workspace.isReady) }
             }.frame(maxWidth: .infinity, minHeight: 360)
             WorkspaceBanner(workspace: workspace, openSettings: openSettings)
         }

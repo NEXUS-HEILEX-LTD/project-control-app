@@ -269,7 +269,9 @@ extension DurableApplicationState {
     ///   and full access start off, and folders are trusted only where they
     ///   are now, so restoring never starts a tool or a monitor, or runs an
     ///   executable path the artifact recorded, until the owner turns them on
-    ///   again in Settings.
+    ///   again in Settings;
+    /// - nothing that went on without a click then does so again: see
+    ///   `CommandState.forgetConsent`.
     public func preparedForRestore(replacing current: DurableApplicationState?) -> DurableApplicationState {
         var prepared = self
         if let current {
@@ -279,15 +281,7 @@ extension DurableApplicationState {
         prepared.workspaceState.preferences.engineAccessEnabled = false
         prepared.workspaceState.tokens.isEnabled = false
         prepared.workspaceState.sessionListing?.isEnabled = false
-        prepared.workspaceState.commandCenter?.allowsFullAccess = false
-        // What leaves this Mac for a cloud is asked about again, and a plan for
-        // many projects is shown again before it starts.
-        prepared.workspaceState.commandCenter?.cloud.forgetConsent()
-        prepared.workspaceState.commandCenter?.fleet.settings.startsAtOnce = false
-        // A folder the owner no longer trusts stays that way. Where nothing is
-        // known about now, each folder is asked about again.
-        let trusted = current?.workspaceState.command.trustedFolders ?? []
-        prepared.workspaceState.commandCenter?.trustedFolders.formIntersection(trusted)
+        prepared.workspaceState.commandCenter?.forgetConsent(replacing: current?.workspaceState.command)
         return prepared
     }
 }

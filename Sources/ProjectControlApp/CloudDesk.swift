@@ -14,34 +14,15 @@ struct CloudQuestion: Identifiable {
 /// where the next prompt runs. The cloud is never chosen by itself, and only
 /// for one prompt.
 extension CloudCenter {
-    func isChosen(for desk: StartDesk) -> Bool { desk.isForCloud && !desk.draft.isShell && !desk.isForAll }
+    func isChosen(for desk: StartDesk) -> Bool { desk.isForCloud && !desk.draft.isShell && !desk.isForManager }
 
     func choose(_ isInCloud: Bool, for desk: StartDesk) {
         refusals[ObjectIdentifier(desk)] = nil
-        guard isInCloud else { desk.isForCloud = false; return }
+        guard isInCloud else { desk.choose(place: nil); return }
         let unknown = desk.shownTools.filter { !hasAgreed(to: $0) }
         guard unknown.isEmpty else { ask(unknown) { [weak self, weak desk] in if let desk { self?.choose(true, for: desk) } }; return }
         desk.isForCloud = true
         desk.focus()
-    }
-
-    /// The same choice in a new session that was told nothing yet. What is
-    /// written there goes on in the command line of its project.
-    func move(_ session: LiveSession) {
-        guard session.isUntold, !session.draft.isShell else { return }
-        let project = model.sessions.project(in: session.folder), desk = center.desk(for: project?.id)
-        if let project { model.show(project.id) } else { model.open(.home) }
-        if project.map({ model.workspace.paths(for: $0.id).contains(session.folder) }) ?? true { desk.choose(folders: [session.folder]) }
-        desk.choose(tools: [session.provider])
-        desk.recall()
-        // What stands there already is not lost.
-        desk.draft.text = [desk.draft.text, session.draft.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
-        desk.draft.pictures += session.draft.pictures
-        desk.keep()
-        session.draft.text = ""; session.draft.pictures = []
-        session.shell.move(session.folder, to: desk.shell, as: session.folder)
-        center.discard(session)
-        choose(true, for: desk)
     }
 
     func explain(_ tools: [AgentProvider]) { question = CloudQuestion(tools: tools) }
@@ -146,56 +127,12 @@ extension CloudCenter {
                 return
             }
             // The next prompt runs on this Mac again, until the owner says so.
-            desk.isForCloud = false
+            desk.choose(place: nil)
             if !isNamed, desk.folders.count > 1 { desk.choose(folders: Array(desk.folders.prefix(1))) }
             // One is watched; several are followed from here.
             if begun.count == 1, reasons.isEmpty, desk.draft.isEmpty { model.show(begun[0]) }
         }
         return true
-    }
-}
-
-/// Where the next prompt runs.
-struct CloudChip: View {
-    let isInCloud: Bool
-    let choose: (Bool) -> Void
-    let explain: () -> Void
-    /// What else there is to know about the cloud.
-    var rest = ""
-
-    init(cloud: CloudCenter, desk: StartDesk) {
-        isInCloud = cloud.isChosen(for: desk)
-        choose = { cloud.choose($0, for: desk) }
-        explain = { cloud.explain(desk.shownTools) }
-    }
-    /// In a new session that was told nothing yet.
-    init(cloud: CloudCenter, session: LiveSession) {
-        isInCloud = false
-        choose = { if $0 { cloud.move(session) } }
-        explain = { cloud.explain([session.provider]) }
-    }
-
-    var body: some View {
-        Menu {
-            Button { choose(false) } label: {
-                if isInCloud { Text("This Mac") } else { Label("This Mac", systemImage: "checkmark") }
-                Text("It works with the files as they are here, and stops when Project Control quits.")
-            }
-            Button { choose(true) } label: {
-                if isInCloud { Label("In the cloud", systemImage: "checkmark") } else { Text("In the cloud") }
-                Text("It works with what is on GitHub, and goes on while this Mac sleeps or is off." + rest)
-            }
-            Divider()
-            Button("What leaves this Mac…", action: explain)
-        } label: {
-            ChipLabel(words: isInCloud ? "In the cloud" : "This Mac") {
-                Image(systemName: isInCloud ? "cloud.fill" : "desktopcomputer").font(.system(size: 10, weight: .semibold)).foregroundStyle(isInCloud ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
-            }
-        }
-        .menuStyle(.button).buttonStyle(ChipStyle()).menuIndicator(.hidden).help("Where it runs")
-        .accessibilityLabel("Runs " + (isInCloud ? "in the cloud" : "on this Mac")).accessibilityIdentifier("project-control.home.runs-in")
-        // Keeps its words longer than the tool does.
-        .layoutPriority(1.5)
     }
 }
 
@@ -270,7 +207,7 @@ struct CloudSheet: View {
         let makers = tools.map(\.maker).joined(separator: " and ")
         return [
             Fact(symbol: "text.bubble", title: "What you write goes to \(makers)",
-                text: "Together with a few lines from Project Control: which branch it uses, and how it says how far it is."),
+                text: "Together with the project's instructions and what its sessions remember, if there is any, and a few lines from Project Control: which branch it uses, and how it says how far it is."),
             Fact(symbol: "arrow.triangle.branch", title: "The project's files come from GitHub",
                 text: "The cloud reads the whole repository there. What is only on this Mac stays here, and is missing there."
                     + (maySendRepository && tools.contains(.claude) ? " Claude Code may send more, because you allow it below." : "")),
@@ -279,7 +216,7 @@ struct CloudSheet: View {
             Fact(symbol: "person.crop.circle", title: "Your plan pays for it",
                 text: "It uses the same limits as your other sessions, and several at once use them up faster." + (tools.contains(.codex) ? " Work in the cloud of Codex may use more of them than work on this Mac." : "")),
             Fact(symbol: "eye", title: "Its work comes back through GitHub",
-                text: "It pushes a branch of its own. Everyone who can read the repository can read its commits and what it writes in them. Project Control looks at that branch about once a minute, with your own Git, and merges nothing."),
+                text: "It pushes a branch of its own. Everyone who can read the repository can read its commits and what it writes in them. Project Control looks at that branch about once a minute, with your own Git, and merges nothing unless you say so."),
         ]
     }
 

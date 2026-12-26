@@ -62,6 +62,7 @@ struct CloudPlaces: View {
         if session.nativeID != nil {
             Button(session.provider == .claude ? "Bring the conversation to Terminal" : "Open it in Terminal") { if let problem = cloud.openInTerminal(session) { cloud.talk(session.id) { $0.problem = problem } } }
         }
-        if session.hasWork { Button("Make a pull request on GitHub…") { cloud.openPullRequest(for: session) } }
+        if let request = session.request { Button("Show its pull request #\(String(request.number))") { cloud.center.openPage(request.page) } }
+        else if session.hasWork { Button("Make a pull request on GitHub…") { cloud.openPullRequest(for: session) } }
     }
 }

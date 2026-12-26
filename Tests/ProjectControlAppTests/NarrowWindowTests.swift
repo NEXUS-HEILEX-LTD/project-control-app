@@ -41,7 +41,7 @@ struct NarrowWindowTests {
         for (name, found) in await [
             ("Home", outside(HomeView(model: model))), ("Projects", outside(ProjectsView(model: model))),
             ("a project", outside(ProjectPage(model: model, project: project))), ("Tasks", outside(WorkView(model: model))),
-            ("Tokens", outside(UsageView(model: model))), ("the Manager", outside(ManagerView(workspace: model.workspace, center: center))),
+            ("Tokens", outside(UsageView(model: model))), ("the plans", outside(ManagerView(workspace: model.workspace, center: center))), ("the Manager", outside(ManagerPage(model: model))),
             ("Settings", outside(WorkspaceSettingsView(model: model))),
         ] {
             print("NARROW", name, found.count, found.outside)

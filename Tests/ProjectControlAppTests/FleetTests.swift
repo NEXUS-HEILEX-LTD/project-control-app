@@ -14,11 +14,13 @@ struct FleetTests {
         let model = place.model, center = model.center, fleet = model.fleet!
         let order = try await place.plan("atlas: go on, done; harbor: ask")
         // What the owner sees before anything begins.
-        #expect(order.provider == provider && order.plan?.answer == "I start 2 projects." && order.prompt.contains("<command>\natlas: go on, done; harbor: ask\n"))
+        #expect(order.provider == provider && order.plan?.answer == "I start 2 projects." && place.heard("asked").map { $0["command"].stringValue } == ["atlas: go on, done; harbor: ask"])
         #expect(Set(order.plan?.work.map(\.title) ?? []) == ["Finish atlas", "Finish harbor"])
         #expect(order.plan?.left.map(\.name) == ["lantern"] && order.plan?.left.first?.reason == "It has v1.0")
         #expect(center.sessions.isEmpty && fleet.missions.isEmpty)
-        #expect(!order.prompt.contains(place.folder.path))
+        // All that it was told can be read, and a path only where it may look.
+        #expect(order.prompt.contains("You are the Manager") && order.prompt.hasSuffix("\n\natlas: go on, done; harbor: ask"))
+        #expect(order.prompt.components(separatedBy: place.folder.path).count == 4 && order.prompt.components(separatedBy: "\"reads\":\"").count == 4)
 
         fleet.start(order.id)
         #expect(fleet.orders.isEmpty && fleet.shown.count == 1)
@@ -40,7 +42,7 @@ struct FleetTests {
         session.send(text: "hello")
         #expect(place.part("harbor")?.state == .working && fleet.missions[0].endedAt == nil && session.asking == nil && model.sessions.today.needsAnswer.isEmpty)
         #expect(await place.waitUntil { place.part("harbor")?.state == .needsOwner })
-        fleet.goOn(fleet.missions[0].id, harbor.project)
+        fleet.goOn(fleet.missions[0].id, harbor.id)
         #expect(await place.waitUntil { fleet.missions[0].isOver && !session.isWorking })
         #expect(place.part("harbor")?.state == .done && model.sessions.today.news.isEmpty && fleet.missions[0].summary == "2 are done")
         #expect(FleetState.outcomes(fleet.missions)[harbor.project]?.hasSuffix(": done, ready") == true)
@@ -56,11 +58,20 @@ struct FleetTests {
         fleet.start(first.id)
         #expect(fleet.missions.isEmpty && fleet.orders.count == 1)
         let second = try await place.plan("done")
-        // An answer stays until it is put away; of two plans the last one counts.
-        #expect(fleet.orders.map(\.id) == [second.id, first.id] && second.prompt.contains("the owner: How many projects do I have?\n  You: 2 projects."))
+        // The next command puts an answer away, which stands in the conversation;
+        // of two plans the last one counts.
+        #expect(fleet.orders.map(\.id) == [second.id])
         let third = try await place.plan("done, please")
-        #expect(fleet.orders.map(\.id) == [third.id, first.id] && third.prompt.contains("I chose: "))
-        fleet.drop(first.id); fleet.drop(third.id)
+        #expect(fleet.orders.map(\.id) == [third.id])
+        // All of it is one conversation, so the tool itself knows what was said.
+        #expect(Set([first, second, third].map(\.conversation)).count == 1 && place.startedSessions.count == 1)
+        // In the other tool a new one goes on, which is told.
+        fleet.change { $0.manager = .codex }
+        let fourth = try await place.plan("done, all of them")
+        #expect(fourth.provider == .codex && fourth.conversation != first.conversation && fleet.orders.map(\.id) == [fourth.id])
+        #expect(fourth.prompt.contains("the owner: How many projects do I have?\n  You: 2 projects.") && fourth.prompt.contains("I chose: "))
+        fleet.change { $0.manager = nil }
+        fleet.drop(fourth.id)
         #expect(fleet.orders.isEmpty && place.model.center.sessions.isEmpty)
         // An answer that cannot be read is said, and can be asked for again.
         fleet.give("garbage")
@@ -92,8 +103,8 @@ struct FleetTests {
         let work = try #require(order.plan?.work)
         #expect(work.count == 3 && order.unknownFolders.count == 3)
         let quarry = try #require(work.first { $0.name == "quarry" }), atlas = try #require(work.first { $0.name == "atlas" })
-        fleet.edit(order.id) { $0.skipped.insert(quarry.project) }
-        fleet.use(.codex, for: atlas.project, in: order.id)
+        fleet.edit(order.id) { $0.skipped.insert(quarry.id) }
+        fleet.use(.codex, for: atlas.id, in: order.id)
         fleet.write("Only read.", for: order.id)
         fleet.start(order.id)
         #expect(await place.waitUntil { fleet.missions.first?.isOver == true && !center.sessions.contains(where: \.isWorking) })
@@ -173,18 +184,18 @@ struct FleetTests {
         fleet.start(try await place.plan("atlas: hang, done; harbor: hang, done").id)
         #expect(await place.waitUntil { center.sessions.first?.phase.isWorking == true })
         let id = fleet.missions[0].id, first = try #require(center.sessions.first), part = try #require(first.part)
-        let other = try #require(fleet.missions[0].items.first { $0.project != part.project }).project
+        let other = try #require(fleet.missions[0].items.first { $0.id != part.piece }).id
         fleet.stop(id)
         #expect(await place.waitUntil { !first.isWorking })
         // Its command has sent it something. On a busy Mac the session shows
         // that a moment later.
-        fleet.change(mission: id) { $0.goOn(part.project); $0.sent(part.project); $0.goOn(other) }
+        fleet.change(mission: id) { $0.goOn(part.piece); $0.sent(part.piece); $0.goOn(other) }
         fleet.step()
         #expect(!first.isWorking && center.sessions.count == 1 && fleet.missions[0][other]?.hold == "Waits until another one is done")
         // Nor does another command begin in the same project.
         fleet.change(.init())
         fleet.start(try await place.plan("done").id)
-        #expect(fleet.missions[0][part.project]?.hold == "Waits for another session in this project" && center.sessions.count { $0.folder == first.folder } == 1)
+        #expect(fleet.missions[0][part.piece]?.hold == "Waits for another session in this project" && center.sessions.count { $0.folder == first.folder } == 1)
         fleet.stop(id)
         #expect(await place.waitUntil { fleet.missions.allSatisfy(\.isOver) })
         #expect(fleet.missions[0].count(.done) == 2 && fleet.missions[1].count(.stopped) == 2)
@@ -311,7 +322,7 @@ struct FleetMoreTests {
         try await next.open(place.store)
         await next.workspace.checkEngines()
         let mission = try #require(next.fleet.missions.first)
-        #expect(mission.isPaused && mission.count(.waiting) == 2 && mission[mission.items[0].project]?.prompt == WorkReport.resume)
+        #expect(mission.isPaused && mission.count(.waiting) == 2 && mission[mission.items[0].id]?.prompt == WorkReport.resume)
         next.fleet.step()
         #expect(next.center.sessions.isEmpty && place.sent.isEmpty)
         next.fleet.change(.init(parallel: 2))
@@ -394,9 +405,9 @@ extension TestPlace {
     }
 
     /// Gives a command and waits for the Manager's plan.
-    func plan(_ command: String) async throws -> FleetCenter.Order {
+    func plan(_ command: String, about project: ProjectID? = nil) async throws -> FleetCenter.Order {
         let fleet = model.fleet!
-        fleet.give(command)
+        fleet.give(command, about: project)
         let id = try #require(fleet.orders.first).id
         _ = await waitUntil { fleet[order: id]?.step != .thinking }
         let order = try #require(fleet[order: id])
@@ -404,14 +415,14 @@ extension TestPlace {
         return order
     }
 
-    /// What the sessions were told, without what the Manager was asked.
-    var sent: [String] { prompts.filter { !$0.hasPrefix("You are the Manager") } }
+    /// What the sessions were told. What the Manager was asked is noted apart.
+    var sent: [String] { prompts }
 
     /// The part that a project has in the newest command.
     func part(_ name: String) -> Mission.Item? { model.fleet.missions.first?.items.first { $0.name == name } }
     func session(_ name: String) -> LiveSession? {
         guard let mission = model.fleet.missions.first, let item = part(name) else { return nil }
-        return model.fleet.session(.init(mission: mission.id, project: item.project))
+        return model.fleet.session(.init(mission: mission.id, piece: item.id))
     }
 
     func signIn(_ provider: AgentProvider) throws {

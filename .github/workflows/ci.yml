@@ -4,17 +4,24 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# Runs started by hand have a group of their own: the skipped run of a push must not
+# cancel them.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
+# GitHub's macOS runners are free for public repositories; in a private one their time is
+# billed. So there the jobs are skipped, unless the workflow is started by hand
+# (Actions > CI > Run workflow) or the repository variable CI_IN_PRIVATE is "true".
 jobs:
   static:
     name: Static and manifest checks
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.repository.private || vars.CI_IN_PRIVATE == 'true' }}
     runs-on: macos-26
     timeout-minutes: 10
     steps:
@@ -27,6 +34,7 @@ jobs:
 
   full-xcode:
     name: Full Xcode build, tests, bundle, and smoke
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.repository.private || vars.CI_IN_PRIVATE == 'true' }}
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -56,6 +64,7 @@ jobs:
 
   representative-scan:
     name: Representative portfolio performance smoke
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.repository.private || vars.CI_IN_PRIVATE == 'true' }}
     runs-on: macos-26
     timeout-minutes: 30
     steps:

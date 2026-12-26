@@ -1,17 +1,22 @@
 import ProjectControlCore
 import SwiftUI
 
-/// Where one project of a plan runs.
+/// Where one piece of a plan is worked on.
 enum FleetPlace: Equatable {
+    /// In the project's folder, or where the session that goes on already is.
     case mac
-    /// The owner wants the cloud, and this project stays here for this reason.
+    /// The owner wants the cloud, or a branch of its own, and this one works in
+    /// the project's folder for this reason.
     case kept(String, CloudCheck.Fix?)
     /// Nobody has looked yet.
     case looking
+    /// On this Mac, on a branch of its own that begins like this.
+    case copy(String)
     /// `missing`: what the cloud does not get, because it is only on this Mac.
     case cloud(missing: String?)
 
     var isInCloud: Bool { if case .cloud = self { true } else { false } }
+    var isInCopy: Bool { if case .copy = self { true } else { false } }
 }
 
 /// The parts of a command to all projects that run in the cloud. A session
@@ -33,6 +38,8 @@ extension FleetCenter {
         var sending: Set<String> = []
         /// Parts that are looked at once more before they begin there.
         var leaving: Set<LiveSession.Part> = []
+        /// Parts on this Mac whose branch and folder are being made.
+        var making: Set<LiveSession.Part> = []
         /// How large their work was when they came to rest last.
         var work: [String: [Int]] = [:]
         /// By command: the look at its projects that is under way.
@@ -54,19 +61,28 @@ extension FleetCenter {
     func place(of work: FleetPlan.Work, in order: Order) -> FleetPlace {
         // What goes on with a session stays where that one is.
         if let session = work.session { return session.isInCloud ? .cloud(missing: nil) : order.isForCloud ? .kept("The session it goes on with is on this Mac.", nil) : .mac }
-        guard order.isForCloud else { return .mac }
-        guard let found = order.checks[work.project], found.tool == tool(for: work) else { return .looking }
+        switch order.place {
+        case .folder: return .mac
+        case .copy:
+            guard let check = order.copies[work.folder] else { return .looking }
+            guard let obstacle = check.obstacle, !(check.fix == .trust && order.trustsFolders && order.unknownFolders.contains(work.folder)) else { return .copy(check.place.start) }
+            return .kept(obstacle, check.fix.map { $0 == .trust ? .trust : .settings })
+        case .cloud: break
+        }
+        guard let found = order.checks[work.id], found.tool == tool(for: work, in: order.project) else { return .looking }
         // For a sign-in it waits, there as here.
         if let obstacle = found.check.obstacle, found.check.fix != .signIn { return .kept(obstacle, found.check.fix) }
         if order.untrustedFolders.contains(work.folder), !(order.trustsFolders && order.unknownFolders.contains(work.folder)) {
-            return .kept("Git and \(tool(for: work).displayName) follow the settings that lie in this project, so you have to trust its folder first.", .trust)
+            return .kept("Git and \(tool(for: work, in: order.project).displayName) follow the settings that lie in this project, so you have to trust its folder first.", .trust)
         }
         return .cloud(missing: found.check.place.missing)
     }
 
-    func choose(inCloud: Bool, for id: String) {
-        guard let order = self[order: id], !inCloud || order.pictures.isEmpty else { return }
-        edit(id) { $0.isForCloud = inCloud }
+    /// In a plan. What is chosen for this Mac stays for the next command.
+    func choose(_ place: WorkPlace, for id: String) {
+        guard let order = self[order: id], place != .cloud || order.pictures.isEmpty else { return }
+        edit(id) { $0.place = place }
+        if let folder = order.project.flatMap(folder) { model.copies.remember(place, in: [folder]) } else if place != .cloud { change { $0.place = place } }
         Task { await look(id) }
     }
 
@@ -77,15 +93,22 @@ extension FleetCenter {
         return used.isEmpty ? [thinker] : AgentProvider.allCases.filter(used.contains)
     }
 
-    /// In Home's line, for the next command. What leaves this Mac is read now,
-    /// and not when the plan is there: the owner may be gone by then.
-    func choose(inCloud: Bool, for desk: StartDesk) {
-        guard inCloud else { desk.isForCloud = false; return }
-        cloud.allow(tools) { [weak desk] in desk?.isForCloud = true; desk?.focus() }
+    /// In a line that speaks to the Manager, for the next command. What leaves
+    /// this Mac is read now, and not when the plan is there: the owner may be
+    /// gone by then.
+    func choose(_ place: WorkPlace, for desk: StartDesk) {
+        guard place == .cloud else {
+            guard desk.isForAll else { desk.choose(place: place); return desk.focus() }
+            // On this Mac it stays as chosen, until the owner chooses again.
+            desk.choose(place: nil)
+            return change { $0.place = place }
+        }
+        cloud.allow(desk.isForAll ? tools : desk.shownTools) { [weak desk] in desk?.choose(place: .cloud); desk?.focus() }
     }
 
     /// Finds out which projects of a plan can run in the cloud, each with the
-    /// tool it has there. It asks nobody outside this Mac.
+    /// tool it has there, or can have a branch for each session. It asks nobody
+    /// outside this Mac.
     func look(_ id: String) async {
         // One after the other: what the one before has found is known then.
         let before = away.looks[id], task = Task { await before?.value; await lookNow(id) }
@@ -95,19 +118,33 @@ extension FleetCenter {
     }
 
     private func lookNow(_ id: String) async {
-        guard let order = self[order: id], order.isForCloud else { return }
-        var rest = (order.plan?.work ?? []).map { (project: $0.project, folder: $0.folder, tool: tool(for: $0), isNew: $0.session == nil) }
-            .filter { $0.isNew && order.checks[$0.project]?.tool != $0.tool }[...]
+        guard let order = self[order: id], order.place != .folder else { return }
+        if order.place == .copy { return await lookForBranches(id, order) }
+        var rest = (order.plan?.work ?? []).map { (piece: $0.id, folder: $0.folder, tool: tool(for: $0, in: order.project), isNew: $0.session == nil) }
+            .filter { $0.isNew && order.checks[$0.piece]?.tool != $0.tool }[...]
         guard !rest.isEmpty else { return }
         let claude = await cloud.claudeFolders()
-        await withTaskGroup(of: (ProjectID, AgentProvider, CloudCheck).self) { group in
+        await withTaskGroup(of: (WorkPiece, AgentProvider, CloudCheck).self) { group in
             func next() {
                 guard let next = rest.popFirst() else { return }
-                group.addTask { (next.project, next.tool, await self.cloud.check(next.folder, with: next.tool, evenUntrusted: true, claude: claude)) }
+                group.addTask { (next.piece, next.tool, await self.cloud.check(next.folder, with: next.tool, evenUntrusted: true, claude: claude)) }
             }
             for _ in 0..<8 { next() }
-            while let (project, tool, check) = await group.next() {
-                edit(id) { $0.checks[project] = (tool, check) }
+            while let (piece, tool, check) = await group.next() {
+                edit(id) { $0.checks[piece] = (tool, check) }
+                next()
+            }
+        }
+    }
+
+    private func lookForBranches(_ id: String, _ order: Order) async {
+        let folders = Set((order.plan?.work ?? []).filter { $0.session == nil && order.copies[$0.folder] == nil }.map(\.folder))
+        var rest = folders.sorted()[...]
+        await withTaskGroup(of: (String, CopyCheck).self) { group in
+            func next() { if let folder = rest.popFirst() { group.addTask { (folder, await self.model.copies.check(folder)) } } }
+            for _ in 0..<8 { next() }
+            while let (folder, check) = await group.next() {
+                edit(id) { $0.copies[folder] = check }
                 next()
             }
         }
@@ -122,7 +159,7 @@ extension FleetCenter {
         var newest: LiveSession.Part?
         for mission in missions {
             guard let item = mission.items.first(where: { $0.isInCloud && $0.session == id }) else { continue }
-            let part = LiveSession.Part(mission: mission.id, project: item.project)
+            let part = LiveSession.Part(mission: mission.id, piece: item.id)
             if item.state == .working { return part }
             newest = newest ?? part
         }
@@ -140,7 +177,7 @@ extension FleetCenter {
     func record(_ session: CloudSession) -> AgentSessionRecord {
         var record = session.record()
         guard session.state == .paused || session.state == .failed || session.state == .done && !session.saysHowFar, let part = part(of: session.id),
-              let mission = self[mission: part.mission], mission[part.project]?.isOpen == true else { return record }
+              let mission = self[mission: part.mission], mission[part.piece]?.isOpen == true else { return record }
         record.activity = mission.isPaused ? .past : .working
         record.isOpen = !mission.isPaused; record.waitingFor = nil; record.workingSince = mission.isPaused ? nil : session.askedAt
         return record
@@ -178,7 +215,7 @@ extension FleetCenter {
     func sendAway(_ part: LiveSession.Part, _ item: Mission.Item) {
         let prompt = item.prompt ?? WorkReport.resume
         guard let id = item.session else {
-            change(mission: part.mission) { $0.sent(part.project) }
+            change(mission: part.mission) { $0.sent(part.piece) }
             away.leaving.insert(part)
             Task { await begin(part, item, prompt); away.leaving.remove(part); stepSoon() }
             return
@@ -187,16 +224,16 @@ extension FleetCenter {
         switch session.state {
         case .starting where WorkReport.isOwn(prompt), .working where WorkReport.isOwn(prompt), .done where WorkReport.isOwn(prompt) && session.saysHowFar:
             // The owner had only let go of it, and it went on without them.
-            change(mission: part.mission) { $0.follow(part.project) }
+            change(mission: part.mission) { $0.follow(part.piece) }
             take(session)
         case .failed where !cloud.hasBegun(session):
-            change(mission: part.mission) { $0.sent(part.project) }
+            change(mission: part.mission) { $0.sent(part.piece) }
             // It never began, so it is asked for once more.
             away.sending.insert(id); cloud.again(id, WorkReport.isOwn(prompt) ? nil : prompt); away.sending.remove(id)
             if let session = cloud[id], session.state != .failed { take(session) }
-            else { change(mission: part.mission) { $0.ended(part.project, .init(TimelineTurnEnd(.failed, message: session.words), isFinal: true)) } }
+            else { change(mission: part.mission) { $0.ended(part.piece, .init(TimelineTurnEnd(.failed, message: session.words), isFinal: true)) } }
         default:
-            change(mission: part.mission) { $0.sent(part.project) }
+            change(mission: part.mission) { $0.sent(part.piece) }
             Task { await deliver(part, id, prompt) }
         }
     }
@@ -207,15 +244,15 @@ extension FleetCenter {
     private func begin(_ part: LiveSession.Part, _ item: Mission.Item, _ prompt: String) async {
         do {
             let session = try await cloud.start(prompt, in: item.folder, with: item.provider, title: item.title, isOwners: false)
-            change(mission: part.mission) { $0.identified(part.project, as: session.id) }
+            change(mission: part.mission) { $0.identified(part.piece, as: session.id) }
             if self[part]?.state == .working { cloud[session.id].map(take) } else if let item = self[part] { letGo(item) }
         } catch {
             // The owner took their permission back just now, or nobody is
             // signed in any more, so it waits.
             let isSignedOut = if case AgentRuntimeError.signedOut = error { true } else { false }
-            guard cloud.hasAgreed(to: item.provider), !isSignedOut else { return change(mission: part.mission) { $0.returned(part.project, prompt) } }
+            guard cloud.hasAgreed(to: item.provider), !isSignedOut else { return change(mission: part.mission) { $0.returned(part.piece, prompt) } }
             // Something on this Mac stands in the way, and would again.
-            change(mission: part.mission) { $0.ended(part.project, .init(TimelineTurnEnd(.failed, message: error.localizedDescription), isFinal: true)) }
+            change(mission: part.mission) { $0.ended(part.piece, .init(TimelineTurnEnd(.failed, message: error.localizedDescription), isFinal: true)) }
         }
     }
 
@@ -225,14 +262,14 @@ extension FleetCenter {
         away.sending.remove(id)
         switch delivery {
         case .sent:
-            change(mission: part.mission) { $0.arrived(part.project) }
+            change(mission: part.mission) { $0.arrived(part.piece) }
             if self[part]?.state == .working { cloud[id].map(take) } else if let item = self[part] { letGo(item) }
-        case .needsSignIn: change(mission: part.mission) { $0.returned(part.project, prompt) }
+        case .needsSignIn: change(mission: part.mission) { $0.returned(part.piece, prompt) }
         case let .refused(words):
             let isAllowed = self[part].map { cloud.hasAgreed(to: $0.provider) } ?? true
-            change(mission: part.mission) { $0.returned(part.project, prompt, isAllowed ? words : nil) }
+            change(mission: part.mission) { $0.returned(part.piece, prompt, isAllowed ? words : nil) }
         // It may have arrived, so it does not go out again by itself.
-        case let .unclear(words): change(mission: part.mission) { $0.ended(part.project, .init(TimelineTurnEnd(.finished), report: WorkReport(.needsOwner, "Perhaps the last words did not arrive. " + words))) }
+        case let .unclear(words): change(mission: part.mission) { $0.ended(part.piece, .init(TimelineTurnEnd(.finished), report: WorkReport(.needsOwner, "Perhaps the last words did not arrive. " + words))) }
         }
         model.sessions.rebuildSoon()
         stepSoon()
@@ -240,7 +277,7 @@ extension FleetCenter {
 
     /// The owner has looked, and its last words did not arrive.
     func sendAgain(_ part: LiveSession.Part) {
-        change(mission: part.mission) { $0.goOn(part.project) }
+        change(mission: part.mission) { $0.goOn(part.piece) }
         carryOn(part.mission)
     }
 
@@ -254,7 +291,7 @@ extension FleetCenter {
         guard before != sign, !away.sending.contains(session.id) else { return }
         let wrote = before.map { $0.askedAt != sign.askedAt } ?? false
         switch item.state {
-        case .working: if wrote { change(mission: part.mission) { $0.ownerWrote(part.project) } }
+        case .working: if wrote { change(mission: part.mission) { $0.ownerWrote(part.piece) } }
         // What they do with it from now on is no part of the command.
         case .done: return
         // The owner let go of it, and only their own words bring it back.
@@ -270,11 +307,11 @@ extension FleetCenter {
             guard before != nil else { return }
             // It went on without this app: the owner answered it, here or on
             // its page at the tool.
-            change(mission: part.mission) { $0.ownerWrote(part.project) }
+            change(mission: part.mission) { $0.ownerWrote(part.piece) }
         }
         switch session.state {
         case .starting: break
-        case .working: change(mission: part.mission) { $0.arrived(part.project) }
+        case .working: change(mission: part.mission) { $0.arrived(part.piece) }
         case .paused, .needsOwner, .done, .failed, .stopped, .unclear: ended(part, session)
         }
         stepSoon()
@@ -294,14 +331,14 @@ extension FleetCenter {
         case .failed where !hasBegun && (self[mission: part.mission]?.isPaused == true || lacksSignIn(session.provider, inCloud: true) || !cloud.hasAgreed(to: session.provider)):
             // Nothing went out. It does after the sign-in, or when the owner
             // allows it or lets their command go on.
-            change(mission: part.mission) { $0.returned(part.project, $0[part.project]?.prompt ?? WorkReport.resume) }
+            change(mission: part.mission) { $0.returned(part.piece, $0[part.piece]?.prompt ?? WorkReport.resume) }
             return
         // Where it did not begin, the tool said so, and it is asked again.
         case .failed: ending = .init(TimelineTurnEnd(.failed, message: session.words), reopensAt: center.closedUntil(session.provider))
         case .starting, .working: return
         }
-        if hasBegun, session.state != .unclear { change(mission: part.mission) { $0.arrived(part.project) } }
-        change(mission: part.mission) { $0.ended(part.project, ending) }
+        if hasBegun, session.state != .unclear { change(mission: part.mission) { $0.arrived(part.piece) } }
+        change(mission: part.mission) { $0.ended(part.piece, ending) }
         // Its command tells how it went, so it is no news of its own.
         if [.waiting, .done].contains(self[part]?.state) { cloud.seen(session.id) }
     }
@@ -335,7 +372,7 @@ extension FleetCenter {
 
     /// The owner took it off the list, so nobody here knows how far it is.
     func forgotten(_ id: String) {
-        if let part = part(of: id) { change(mission: part.mission) { $0.stop(part.project) } }
+        if let part = part(of: id) { change(mission: part.mission) { $0.stop(part.piece) } }
         away.signs[id] = nil; away.work[id] = nil
         stepSoon()
     }
@@ -368,7 +405,7 @@ extension FleetCenter {
 
     /// The owner leaves one that asked for them as it is.
     func leave(_ session: CloudSession) {
-        if let part = part(of: session.id) { change(mission: part.mission) { $0.stop(part.project) } }
+        if let part = part(of: session.id) { change(mission: part.mission) { $0.stop(part.piece) } }
         cloud.settle(session.id, "You left it as it is.")
         cloud.seen(session.id)
     }
@@ -406,38 +443,60 @@ extension FleetCenter {
         homecomings[id]?.words = Self.words(opened: opened, beside: beside.count, opens: opens, reasons: reasons.sorted())
     }
 
+    /// Those of a command whose work is on branches of their own on this Mac, and
+    /// not in the project yet. What is on GitHub goes its own way.
+    func readyBranches(_ mission: Mission) -> [(item: Mission.Item, copy: WorkCopy)] {
+        mission.items.compactMap { item in
+            guard item.hasOwnBranch, !item.isOpen, let copy = model.copies.copy(in: item.folder), copy.request?.state != .open, model.copies.hasOpenWork(copy), !model.copies.isAtWork(copy) else { return nil }
+            return (item, copy)
+        }
+    }
+
+    /// Puts the work of all of them into their projects, one after the other:
+    /// several may go into the same one.
+    func takeAllIn(_ id: String) async {
+        guard let mission = self[mission: id], homecomings[id].map({ $0.words != nil }) ?? true else { return }
+        let ready = readyBranches(mission)
+        guard !ready.isEmpty else { return }
+        homecomings[id] = Homecoming(count: ready.count)
+        var isIn = 0, reasons: [String] = []
+        for (item, copy) in ready {
+            if await model.copies.takeIn(copy.id, copy.title, asOne: false) { isIn += 1 }
+            else { reasons.append("\(mission.project == nil ? item.name : item.title): " + (model.copies.sight(copy.id).problem?.localizedDescription ?? "It did not go in.")) }
+            homecomings[id]?.done += 1
+        }
+        let what = mission.project == nil ? "project" : "session", first = isIn == 0 ? nil : "The work of \(isIn) \(what)\(isIn == 1 ? "" : "s") is in. Nothing was pushed."
+        homecomings[id]?.words = ([first].compactMap { $0 } + Self.few(reasons)).joined(separator: "\n")
+    }
+
+    private static func few(_ reasons: [String]) -> [String] { Array(reasons.prefix(6)) + (reasons.count > 6 ? ["and \(reasons.count - 6) more"] : []) }
+
     static func words(opened: Int, beside: Int, opens: Bool, reasons: [String]) -> String {
         func projects(_ count: Int) -> String { count == 1 ? "One project has" : "\(count) projects have" }
         let first = opened == 0 ? nil : projects(opened) + " the new branch open now."
         let second = beside == 0 ? nil : projects(beside) + " the new branch, and \(beside == 1 ? "its" : "their") files stay as they were."
-        let shown = reasons.prefix(6).joined(separator: "\n") + (reasons.count > 6 ? "\nand \(reasons.count - 6) more" : "")
-        return [first, second, shown.isEmpty ? nil : shown].compactMap { $0 }.joined(separator: "\n")
+        return ([first, second].compactMap { $0 } + few(reasons)).joined(separator: "\n")
     }
 }
 
 // MARK: - What is seen of it
 
-extension CloudChip {
-    /// In the line that speaks to all projects.
-    init(fleet: FleetCenter, desk: StartDesk) {
-        isInCloud = desk.isForCloud
-        choose = { fleet.choose(inCloud: $0, for: desk) }
-        explain = { fleet.cloud.explain(fleet.tools) }
-        rest = " A project that cannot run there runs on this Mac, and the plan shows which."
-    }
-}
-
 /// In a row of the plan: where this project runs, while that is not simply here.
 struct FleetPlaceSign: View {
     let place: FleetPlace
+    /// What the owner chose for all of them.
+    let wanted: WorkPlace
 
     var body: some View {
         switch place {
         case .mac: EmptyView()
-        case .looking: ProgressView().controlSize(.mini).help("Finds out whether it can run in the cloud")
+        case .looking: ProgressView().controlSize(.mini).help(wanted == .copy ? "Finds out whether it can have a branch of its own" : "Finds out whether it can run in the cloud")
         case let .kept(reason, _):
-            HStack(spacing: 4) { Image(systemName: "desktopcomputer").font(.system(size: 10, weight: .semibold)); Text("On this Mac") }
-                .font(.caption).foregroundStyle(.secondary).fixedSize().help(reason).accessibilityElement(children: .ignore).accessibilityLabel("Runs on this Mac: \(reason)")
+            let words = wanted == .copy ? "In its folder" : "On this Mac"
+            HStack(spacing: 4) { Image(systemName: wanted == .copy ? "folder" : "desktopcomputer").font(.system(size: 10, weight: .semibold)); Text(words) }
+                .font(.caption).foregroundStyle(.secondary).fixedSize().help(reason).accessibilityElement(children: .ignore).accessibilityLabel("\(words): \(reason)")
+        case let .copy(start):
+            Image(systemName: "arrow.triangle.branch").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary).help(start).accessibilityLabel("On a branch of its own. \(start)")
         case let .cloud(missing):
             HStack(spacing: 4) { Image(systemName: "cloud").font(.system(size: 10, weight: .semibold)); if missing != nil { Text("Without your last changes") } }
                 .font(.caption).foregroundStyle(.secondary).fixedSize().help(missing ?? "It runs in the cloud").accessibilityElement(children: .ignore)
@@ -457,7 +516,7 @@ struct FleetPlaceNote: View {
         switch place {
         case let .kept(reason, fix):
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("Runs on this Mac. \(reason)").fixedSize(horizontal: false, vertical: true)
+                Text((order.place == .copy ? "Works in its folder. " : "Runs on this Mac. ") + reason).fixedSize(horizontal: false, vertical: true)
                 switch fix {
                 case .trust: if !order.unknownFolders.contains(work.folder) { Button("Trust it") { fleet.center.decideTrust(work.folder, true); fleet.edit(order.id) { $0.untrustedFolders.remove(work.folder) } } }
                 case .openTool: Button("Open in Terminal") { _ = fleet.cloud.openTool(in: work.folder) }
@@ -466,6 +525,7 @@ struct FleetPlaceNote: View {
                 }
             }.font(.callout).foregroundStyle(.secondary).controlSize(.small)
         case let .cloud(missing?): Text(missing).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        case let .copy(start): Text(start).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         case .mac, .looking, .cloud(nil): EmptyView()
         }
     }
@@ -477,15 +537,45 @@ struct FleetPlaceSummary: View {
     let fleet: FleetCenter
 
     var body: some View {
-        let places = order.chosen.map { (name: $0.name, place: fleet.place(of: $0, in: order)) }, kept = places.filter { if case .kept = $0.place { true } else { false } }
-        if !places.isEmpty, order.isForCloud || places.contains(where: { $0.place.isInCloud }) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: "cloud").foregroundStyle(.secondary).accessibilityHidden(true)
-                Text(Self.words(places.count { $0.place.isInCloud }, kept.map(\.name), looking: places.count { $0.place == .looking })).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        let places = order.chosen.map { (work: $0, place: fleet.place(of: $0, in: order)) }, kept = places.filter { if case .kept = $0.place { true } else { false } }
+        let looking = places.count { $0.place == .looking }, crowded = crowded(places.filter { $0.place == .mac }.map(\.work))
+        Group {
+            if !places.isEmpty, order.isForCloud || places.contains(where: { $0.place.isInCloud }) {
+                line("cloud", Self.words(places.count { $0.place.isInCloud }, names(kept.map(\.work)), looking: looking))
+            } else if order.place == .copy, !places.isEmpty {
+                line("arrow.triangle.branch", Self.words(branches: places.count { $0.place.isInCopy }, names(kept.map(\.work)), looking: looking))
+            } else if !crowded.isEmpty {
+                HStack(spacing: 10) {
+                    line("folder", (order.project == nil ? "\(Self.list(crowded, most: 3)) \(crowded.count == 1 ? "gets" : "get") several sessions" : "These sessions work") + " in one folder, so each waits for the one before it.")
+                    Spacer(minLength: 4)
+                    Button("Give each its own branch") { fleet.choose(.copy, for: order.id) }.controlSize(.small)
+                }
             }
-            .font(.callout).padding(.horizontal, 4).accessibilityElement(children: .combine).accessibilityIdentifier("project-control.fleet.places")
-            .task(id: places.contains { $0.place == .looking }) { await fleet.look(order.id) }
         }
+        .accessibilityElement(children: .contain).accessibilityIdentifier("project-control.fleet.places")
+        .task(id: looking > 0) { if looking > 0 { await fleet.look(order.id) } }
+    }
+
+    private func names(_ work: [FleetPlan.Work]) -> [String] { work.map { order.project == nil ? $0.name : "“\($0.title)”" } }
+    /// Projects in which several new sessions would change the same files.
+    private func crowded(_ work: [FleetPlan.Work]) -> [String] {
+        let new = Dictionary(grouping: work.filter { $0.session == nil }, by: \.project).filter { $0.value.count > 1 }
+        return work.filter { $0.number == 1 && new[$0.project] != nil }.map(\.name)
+    }
+
+    private func line(_ symbol: String, _ words: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
+            Text(words).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }.font(.callout).padding(.horizontal, 4).accessibilityElement(children: .combine)
+    }
+
+    static func words(branches: Int, _ kept: [String], looking: Int) -> String {
+        if looking > 0 { return "Finds out which of them can have a branch of their own…" }
+        let first = branches == 0 ? "None of them can have a branch of its own." : branches == 1 ? "One works on a branch and in a folder of its own. You take its work in when it is good."
+            : "\(branches) work on branches of their own, each in its own folder, all at the same time. You take their work in when it is good."
+        guard !kept.isEmpty else { return first }
+        return first + (branches == 0 ? " They work in the folders of their projects." : " \(list(kept, most: 4)) work\(kept.count == 1 ? "s" : "") in the project's folder.") + " Open a row to see why."
     }
 
     static func words(_ cloud: Int, _ kept: [String], looking: Int) -> String {
@@ -503,32 +593,70 @@ struct FleetPlaceSummary: View {
     }
 }
 
-/// In the panel of a command: what its sessions in the cloud have done, and the
-/// way home for it.
+/// In the panel of a command: what its sessions have done in the cloud or on
+/// branches of their own, and the way into the project for it.
 struct FleetHomeBar: View {
     let mission: Mission
     let fleet: FleetCenter
+    @State private var showsBranches = false
 
     var body: some View {
-        let ready = fleet.ready(mission), homecoming = fleet.homecomings[mission.id]
+        let ready = fleet.ready(mission), homecoming = fleet.homecomings[mission.id], branches = fleet.readyBranches(mission)
         if let homecoming, let words = homecoming.words {
             Notice(text: words, kind: .information) { Button("OK") { fleet.homecomings[mission.id] = nil } }.accessibilityIdentifier("project-control.fleet.home")
         }
         if let homecoming, homecoming.words == nil {
-            HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Fetches \(homecoming.done) of \(homecoming.count)…").foregroundStyle(.secondary).monospacedDigit() }.padding(.horizontal, 4)
-        } else if !ready.isEmpty {
+            HStack(spacing: 10) { ProgressView().controlSize(.small); Text("\(homecoming.done) of \(homecoming.count) done…").foregroundStyle(.secondary).monospacedDigit() }.padding(.horizontal, 4)
+        } else {
+            if !ready.isEmpty {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.down.to.line").foregroundStyle(.secondary).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(ready.count == 1 ? "One session has its work on GitHub" : "\(ready.count) sessions have their work on GitHub").fontWeight(.medium)
+                        Text("Each on a branch of its own. Nothing is merged.").font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Button("Only fetch the branches") { bring(opens: false) }.help("Makes the branches, and leaves the files of the projects as they are")
+                    Button("Open them here") { bring(opens: true) }.help("Fetches the branches and opens each in its project. Work that is not committed is never touched.")
+                        .accessibilityIdentifier("project-control.fleet.bring-home")
+                }.padding(12).background(Palette.well, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            if !branches.isEmpty { self.branches(branches) }
+        }
+    }
+
+    private func branches(_ branches: [(item: Mission.Item, copy: WorkCopy)]) -> some View {
+        let copies = fleet.model.copies!, isOne = branches.count == 1
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Image(systemName: "arrow.down.to.line").foregroundStyle(.secondary).accessibilityHidden(true)
+                Image(systemName: "arrow.triangle.merge").foregroundStyle(.secondary).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(ready.count == 1 ? "One project has its work on GitHub" : "\(ready.count) projects have their work on GitHub").fontWeight(.medium)
-                    Text("Each on a branch of its own. Nothing is merged.").font(.callout).foregroundStyle(.secondary)
+                    Text(isOne ? "One session has work on its own branch" : "\(branches.count) sessions have work on their own branches").fontWeight(.medium)
+                    Text("Open one to look at it first, or take \(isOne ? "it" : "all of them") in.").font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
-                Button("Only fetch the branches") { bring(opens: false) }.help("Makes the branches, and leaves the files of the projects as they are")
-                Button("Open them here") { bring(opens: true) }.help("Fetches the branches and opens each in its project. Work that is not committed is never touched.")
-                    .accessibilityIdentifier("project-control.fleet.bring-home")
-            }.padding(12).background(Palette.well, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }
+                Button(showsBranches ? "Not now" : "Take \(isOne ? "it" : "all") in…") { showsBranches.toggle() }.accessibilityIdentifier("project-control.fleet.take-in")
+            }
+            if showsBranches {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(branches, id: \.copy.id) { item, copy in
+                        let work = copies.sight(copy.id).work
+                        HStack(spacing: 8) {
+                            Text(mission.project == nil ? item.name : item.title).fontWeight(.medium).lineLimit(1)
+                            Text(work.map(CopyText.summary) ?? "").foregroundStyle(.secondary).lineLimit(1)
+                            Spacer(minLength: 6)
+                            Text("into \(work?.target.map { ApplicationVisibleText.shown($0) } ?? "the project")").foregroundStyle(.secondary).lineLimit(1)
+                        }.font(.callout)
+                    }
+                    HStack(spacing: 10) {
+                        Text("Their commits go into the branch that is open in the project's folder. What is not committed yet becomes a commit first. Nothing is pushed.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Button(isOne ? "Take it in" : "Take \(branches.count) in") { showsBranches = false; Task { await fleet.takeAllIn(mission.id) } }.buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("project-control.fleet.take-in-now")
+                    }.padding(.top, 4)
+                }.padding(.leading, 26)
+            }
+        }.padding(12).background(Palette.well, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func bring(opens: Bool) { Task { await fleet.bringHome(mission.id, opens: opens) } }
@@ -599,7 +727,7 @@ struct CloudPartStrip: View {
     let model: PortfolioModel
 
     var body: some View {
-        if let fleet = model.fleet, let part = fleet.part(of: session.id), let mission = fleet[mission: part.mission], !mission.isClosed, let item = mission[part.project] {
+        if let fleet = model.fleet, let part = fleet.part(of: session.id), let mission = fleet[mission: part.mission], !mission.isClosed, let item = mission[part.piece] {
             HStack(spacing: 8) {
                 Image(systemName: item.state == .needsOwner ? PartLook.needsYou.symbol : "square.stack.3d.up")
                     .foregroundStyle(item.state == .needsOwner ? AnyShapeStyle(Palette.needsYou) : AnyShapeStyle(.secondary)).accessibilityHidden(true)
@@ -607,9 +735,9 @@ struct CloudPartStrip: View {
                 Spacer(minLength: 8)
                 if session.state != .unclear {
                     if item.isUnsure { Button("Send them again") { fleet.sendAgain(part) }.help("Look on its page first whether they arrived") }
-                    else if [.failed, .stopped, .needsOwner].contains(item.state) { Button("Go on") { fleet.goOn(mission.id, item.project) } }
+                    else if [.failed, .stopped, .needsOwner].contains(item.state) { Button("Go on") { fleet.goOn(mission.id, item.id) } }
                 }
-                Button("Show all") { model.open(.home) }.help("Shows every project of this command")
+                Button("Show all") { mission.project.map { model.show($0) } ?? model.open(.home) }.help("Shows all of this command")
             }
             .font(.callout).controlSize(.small).padding(.horizontal, 10)
             .accessibilityElement(children: .contain).accessibilityIdentifier("project-control.cloud.part")

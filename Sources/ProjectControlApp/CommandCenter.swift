@@ -20,6 +20,13 @@ final class CommandCenter {
 
     /// Carries out commands to all projects with sessions from here.
     @ObservationIgnored weak var fleet: FleetCenter?
+    /// The sessions that have a branch and a folder of their own.
+    @ObservationIgnored weak var copies: CopyCenter?
+    @ObservationIgnored weak var pulls: PullCenter?
+    /// What goes on at its time, and when a plan opens again.
+    @ObservationIgnored weak var routines: RoutineCenter?
+    /// What sessions say to this app, and ask other projects.
+    @ObservationIgnored weak var talks: TalkCenter?
     /// Everything in the lists that a live session changes. Set by the
     /// session list.
     @ObservationIgnored var onChange: () -> Void = {}
@@ -85,6 +92,9 @@ final class CommandCenter {
     var pause: Duration { max(LiveSession.pause, min(.milliseconds(900), .milliseconds(12) * sessions.count(where: \.isWorking))) }
     var isCrowded: Bool { pause > LiveSession.pause }
 
+    /// With the conversations with the Manager, which no list of sessions shows.
+    private var everything: [LiveSession] { sessions + (fleet?.managers.sessions ?? []) }
+
     /// The command lines of Home and of each project. They keep what is written
     /// there while other pages are open.
     @ObservationIgnored private var desks: [String: StartDesk] = [:]
@@ -114,10 +124,55 @@ final class CommandCenter {
     @discardableResult
     func update(_ change: (inout CommandState) -> Void) -> Bool { workspace.updateCommand(change) }
 
+    /// What a session has used is written down when it comes to rest, and not
+    /// with every step.
+    func count(_ use: SessionUse, of session: LiveSession) {
+        if session.manages != nil { fleet?.managers.count(use, of: session); return }
+        guard session.nativeID != nil, choices.uses[session.recordID]?.use != use else { return }
+        let project = copies?.model.sessions.project(in: session.folder, id: session.recordID)?.id
+        update { $0.count(CountedUse(use, provider: session.provider, project: project, title: session.title), of: session.recordID) }
+    }
+
     func remember(_ settings: SessionSettings, for session: LiveSession) {
-        // How a command to all projects works is no choice for the next session.
-        guard session.part == nil else { return }
-        update { $0.remember(settings, for: session.provider, folder: session.folder) }
+        if session.manages != nil { fleet?.change { $0.managerModels[session.provider.rawValue] = settings.model }; return }
+        // How something works that the owner did not begin here is no choice for
+        // the next session.
+        guard session.part == nil, !session.isByItself else { return }
+        update { $0.remember(settings, for: session.provider, folder: origin(of: session.folder)) }
+    }
+
+    /// What every session of a project is told beside its prompts, and the other
+    /// folders it may use. The owner reads all of it on the project's page.
+    func told(in folder: String) -> (words: String?, folders: [String]) {
+        guard let model = copies?.model else { return (nil, []) }
+        let copy = copies?.copy(in: folder)
+        guard let project = model.sessions.project(in: folder)?.id else { return (SessionBrief.words(project: nil, context: nil, copy: copy), []) }
+        let context = context(of: project)
+        return (SessionBrief.words(project: model.projectName(project), context: context, copy: copy),
+            context.folders.filter { FileManager.default.fileExists(atPath: $0) })
+    }
+
+    /// The project's own folder, also for a session that has one of its own.
+    func origin(of folder: String) -> String { copies?.origin(of: folder) ?? folder }
+
+    /// What the owner has set up for a project.
+    func context(of project: ProjectID?) -> ProjectContext { project.flatMap { choices.contexts[$0.rawValue] } ?? ProjectContext() }
+    func project(of folder: String) -> ProjectID? { copies?.model.sessions.project(in: folder)?.id }
+    /// Asked with every key, so it looks for the project only where that matters.
+    private func context(in folder: String) -> ProjectContext { choices.contexts.isEmpty ? ProjectContext() : context(of: project(of: folder)) }
+    /// Nothing begins or goes on by itself there.
+    func isPaused(_ project: ProjectID?) -> Bool { context(of: project).isPaused }
+
+    /// The owner sets it up. New sessions get what is new, and those that are
+    /// there already keep what they began with.
+    func setUp(_ project: ProjectID, _ change: (inout ProjectContext) -> Void) {
+        let before = context(of: project)
+        guard update({ $0.change(project, change) }) else { return }
+        let now = context(of: project)
+        guard now != before else { return }
+        // One that got ready before knows only what was there then.
+        for desk in desks.values { desk.keepWarm(isAnew: true) }
+        copies?.model.sessions.rebuildSoon()
     }
 
     func setFullAccess(_ isAllowed: Bool) {
@@ -131,10 +186,16 @@ final class CommandCenter {
     /// The session list says so whenever it has changed.
     func know(lastTools: [String: AgentProvider]) { if lastTools != self.lastTools { self.lastTools = lastTools } }
 
-    /// The tool to offer first in a folder: the one the owner chose there last,
-    /// or else worked with there last, in a terminal for example.
+    /// The tool to offer first in a folder: the one the owner set up for its
+    /// project, the one they chose there last, or else worked with there last, in
+    /// a terminal for example.
     func preferredTool(in folder: String?) -> AgentProvider {
-        folder.flatMap { choices.tools[$0] ?? lastTools[$0] } ?? workspace.state.preferences.firstProvider
+        folder.map(origin(of:)).flatMap { context(in: $0).tool ?? choices.tools[$0] ?? lastTools[$0] } ?? workspace.state.preferences.firstProvider
+    }
+
+    /// What the next session in a folder starts with.
+    func startSettings(_ provider: AgentProvider, in folder: String?) -> SessionSettings {
+        choices.startSettings(provider, in: choices.contexts.isEmpty ? nil : folder.flatMap(project(of:)))
     }
 
     // MARK: Sessions
@@ -149,7 +210,7 @@ final class CommandCenter {
     @discardableResult
     func open(_ record: AgentSessionRecord) -> LiveSession {
         if let known = session(record.id) { return known }
-        var settings = choices.startSettings(record.provider)
+        var settings = startSettings(record.provider, in: record.folder)
         // The model of an old session stays the tool's business.
         settings.model = nil; settings.effort = nil
         let session = LiveSession(center: self, provider: record.provider, folder: record.folder, start: .resume(record.nativeID),
@@ -168,7 +229,7 @@ final class CommandCenter {
     @discardableResult
     func new(_ provider: AgentProvider, in folder: String, settings: SessionSettings? = nil, title: String? = nil) -> LiveSession {
         let session = LiveSession(center: self, provider: provider, folder: SessionListingState.canonicalFolder(folder), start: .new,
-            settings: settings ?? choices.startSettings(provider), title: title)
+            settings: settings ?? startSettings(provider, in: folder), title: title)
         add(session)
         return session
     }
@@ -271,17 +332,22 @@ final class CommandCenter {
     }
 
     func keepDraft(of session: LiveSession) {
-        guard session.nativeID != nil, choices.drafts[session.recordID] ?? "" != session.draft.text else { return }
-        update { $0.keepDraft(session.draft.text, for: session.recordID) }
+        guard let key = session.draftKey, choices.drafts[key] ?? "" != session.draft.text else { return }
+        update { $0.keepDraft(session.draft.text, for: key) }
     }
 
     /// A command of the owner changed, and prompts may have waited for it.
-    func goOn() { for session in sessions { session.goOn() } }
+    func goOn() { for session in everything { session.goOn() } }
 
-    /// Sessions that would lose their turn if the app quit now.
-    var working: [LiveSession] { sessions.filter { $0.isWorking || $0.resting != nil || !$0.requests.isEmpty || !$0.background.isEmpty } }
+    /// Sessions that would lose their turn if the app quit now. One that waits
+    /// for a plan to open goes on after that as well.
+    var working: [LiveSession] {
+        everything.filter { session in
+            session.isWorking || session.resting != nil && routines?.rest(of: session) == nil || !session.requests.isEmpty || !session.background.isEmpty
+        }
+    }
     /// The owner's own commands that would end as well.
-    var runningCommands: [ShellRun] { (sessions.map(\.shell) + desks.values.map(\.shell)).flatMap(\.runs).filter { $0.status == .running } }
+    var runningCommands: [ShellRun] { (everything.map(\.shell) + desks.values.map(\.shell)).flatMap(\.runs).filter { $0.status == .running } }
 
     /// The lists as the tools gave them, with what is known here first-hand.
     func merged(into listed: [AgentSessionRecord]) -> [AgentSessionRecord] {
@@ -329,6 +395,7 @@ final class CommandCenter {
     // MARK: What sessions report
 
     func changed(_ session: LiveSession) {
+        if session.manages != nil { fleet?.managers.changed(session); fleet?.stayAwake(); return }
         onChange()
         guard let run = session.run, runs[session.id] != run else { return }
         runs[session.id] = run
@@ -363,6 +430,7 @@ final class CommandCenter {
     func sent(_ session: LiveSession) {
         // It takes a prompt, so somebody has signed in since.
         if workspace.readiness[session.provider]?.needsSignIn == true { Task { await workspace.checkEngines([session.provider]) } }
+        guard session.manages == nil else { return }
         remember(session.settings, for: session)
         guard let task = task(of: session), [.backlog, .todo, .review].contains(task.status) else { return }
         move(task, to: .inProgress)
@@ -371,15 +439,24 @@ final class CommandCenter {
     /// It has come to rest: nothing that was sent waits any more.
     func finished(_ session: LiveSession, _ end: TimelineTurnEnd) {
         if end.outcome == .finished { workspace.signInWasTaken(by: session.provider) }
+        guard session.manages == nil else { return }
+        copies?.worked(session)
+        pulls?.worked(session, end)
+        routines?.finished(session, end)
+        talks?.finished(session, end)
         guard end.outcome == .finished, let task = task(of: session), task.status == .inProgress else { return }
         move(task, to: .review)
     }
 
     func identified(_ session: LiveSession) {
         guard let native = session.nativeID else { return }
+        if session.manages != nil { fleet?.managers.identified(session, as: native); return }
         if session.part != nil { fleet?.identified(session, as: native) }
-        // Choices made before the tool gave the session its ID.
+        copies?.identified(session)
+        // What was said about it before the tool gave it its ID.
         let old = AgentSessionRecord.identifier(provider: session.provider, nativeID: session.id), new = AgentSessionRecord.identifier(provider: session.provider, nativeID: native)
+        routines?.identified(session, before: old)
+        talks?.identified(session, before: old)
         guard choices.tasks[old] != nil || choices.pinned.contains(old) else { return }
         update { state in
             if let task = state.tasks.removeValue(forKey: old) { state.tasks[new] = task }
@@ -429,7 +506,8 @@ final class CommandCenter {
     /// Whether the owner trusts a folder's own settings to run. Nil: nobody
     /// has said so yet, neither here nor in one of the tools.
     func trust(of folder: String) async -> Bool? {
-        let folder = FolderTrust.canonical(folder)
+        // A folder of its own has the same files as the project's.
+        let folder = FolderTrust.canonical(origin(of: folder))
         if FolderTrust.covers(choices.trustedFolders, folder: folder) { return true }
         if distrusted.contains(folder) { return false }
         if toolTrust == nil { await readToolTrust() }
@@ -439,13 +517,20 @@ final class CommandCenter {
         return FolderTrust.covers(toolTrust ?? [], folder: folder) ? true : nil
     }
 
+    /// The owner's own list of names that Git leaves out everywhere, such as
+    /// `.DS_Store`. Their Git runs only in folders that they trust.
+    func ignoreList(in folder: String, _ tool: AgentProvider = .claude) async -> String? {
+        guard await trust(of: folder) == true else { return nil }
+        return await GitClient.ignoreList(in: folder, environment: await configuration(tool).environment)
+    }
+
     /// Asked once for many folders: those that the owner trusts, and those that
     /// nobody has said anything about.
     func trust(of folders: [String]) async -> (trusted: Set<String>, unknown: Set<String>) {
         await readToolTrust()
-        let all = choices.trustedFolders.union(toolTrust ?? [])
-        let trusted = FolderTrust.covered(folders, by: all)
-        return (trusted, Set(folders.filter { !trusted.contains($0) && !distrusted.contains(FolderTrust.canonical($0)) }))
+        let all = choices.trustedFolders.union(toolTrust ?? []), origins = Dictionary(folders.map { ($0, origin(of: $0)) }, uniquingKeysWith: { first, _ in first })
+        let covered = FolderTrust.covered(Array(origins.values), by: all), trusted = Set(folders.filter { origins[$0].map(covered.contains) ?? false })
+        return (trusted, Set(folders.filter { !trusted.contains($0) && !distrusted.contains(FolderTrust.canonical(origins[$0] ?? $0)) }))
     }
 
     private func readToolTrust() async {
@@ -457,7 +542,7 @@ final class CommandCenter {
     }
 
     func decideTrust(_ folder: String, _ isTrusted: Bool) {
-        let folder = FolderTrust.canonical(folder)
+        let folder = FolderTrust.canonical(origin(of: folder))
         guard isTrusted else { distrusted.insert(folder); return }
         distrusted.remove(folder)
         update { $0.trustedFolders.insert(folder) }
@@ -518,7 +603,7 @@ final class CommandCenter {
 
     /// Everything here uses the new sign-in, and what waited for it goes out.
     private func goOn(with provider: AgentProvider) async {
-        for session in sessions where session.provider == provider { session.signedIn() }
+        for session in everything where session.provider == provider { session.signedIn() }
         await workspace.renewPlanners(provider)
         onSignedIn(provider)
         fleet?.signedIn(provider)
@@ -539,7 +624,7 @@ final class CommandCenter {
 
     /// Whether something the owner wrote goes out after this sign-in.
     func isAwaited(_ signIn: SignIn) -> Bool {
-        !signIn.after.isEmpty || sessions.contains { $0.provider == signIn.provider && $0.lacksSignIn && !$0.waiting.isEmpty }
+        !signIn.after.isEmpty || fleet?.orders.contains { $0.waitsForSignIn && $0.provider == signIn.provider } == true || everything.contains { $0.provider == signIn.provider && $0.lacksSignIn && !$0.waiting.isEmpty }
     }
 
     /// A tool did not take a prompt, because nobody is signed in to it. The
@@ -557,7 +642,8 @@ final class CommandCenter {
     /// where the owner is watching.
     func brokeOff(_ session: LiveSession) {
         workspace.signInWasRefused(by: session.provider)
-        if session.isOnScreen { openSignIn(session.provider, asksFirst: true) }
+        // An answer of the Manager is waited for on other pages as well.
+        if session.isOnScreen || session.manages != nil { openSignIn(session.provider, asksFirst: true) }
     }
 
     // MARK: The tools
@@ -639,9 +725,10 @@ final class CommandCenter {
         nextSignIns = []
         if let signIn { self.signIn = nil; await signIn.end() }
         desk.recall()
-        let open = sessions, written = desk.draft.text, shells = desks.values.map(\.shell)
+        let open = everything, written = desk.draft.text, shells = desks.values.map(\.shell)
         keepUnsent(of: open, after: written)
         sessions = []
+        fleet?.managers.letGo()
         await withTaskGroup(of: Void.self) { group in
             for session in open { group.addTask { await session.close() } }
             for shell in shells { group.addTask { await shell.end() } }
@@ -658,7 +745,7 @@ final class CommandCenter {
         var unsent = [written]
         for session in open.reversed() {
             if session.lacksSignIn { session.postponeSignIn() }
-            if session.nativeID == nil, !unsent.contains(session.draft.text) { unsent.append(session.draft.text) }
+            if session.draftKey == nil, !unsent.contains(session.draft.text) { unsent.append(session.draft.text) }
             keepDraft(of: session)
         }
         desk.draft.text = unsent.filter { !$0.isEmpty }.joined(separator: "\n\n")

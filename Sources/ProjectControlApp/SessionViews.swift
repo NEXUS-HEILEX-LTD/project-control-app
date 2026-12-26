@@ -76,6 +76,18 @@ struct SessionNotice: View {
     }
 }
 
+/// Where a session works when that is not the project's own folder, and its
+/// pull request.
+struct WorkMarks: View {
+    let session: AgentSessionRecord
+    let model: PortfolioModel
+
+    var body: some View {
+        if session.isInCloud { CloudMark() } else if model.copies.copy(of: session) != nil { BranchMark() }
+        if let owner = model.pulls.owner(of: session), let request = model.pulls.request(of: owner), let words = model.pulls.words(owner) { PullMark(request: request, words: words) }
+    }
+}
+
 /// A session in one row: its project's mark, what it is about, and what it
 /// wants. A click anywhere opens it.
 struct SessionRow: View {
@@ -104,7 +116,7 @@ struct SessionRow: View {
                     HStack(spacing: 7) {
                         Text(project.map { model.projectName($0.id) } ?? SessionText.place(session.folder)).fontWeight(.semibold).lineLimit(1)
                         ToolTag(provider: session.provider)
-                        if session.isInCloud { CloudMark() }
+                        WorkMarks(session: session, model: model)
                     }
                     Text(session.title).foregroundStyle(.secondary).lineLimit(1)
                 } else {
@@ -114,7 +126,7 @@ struct SessionRow: View {
                     }
                     HStack(spacing: 8) {
                         ToolTag(provider: session.provider)
-                        if session.isInCloud { CloudMark() }
+                        WorkMarks(session: session, model: model)
                         if let branch = session.branch { BranchText(branch) }
                     }
                 }
@@ -179,6 +191,11 @@ struct SessionMenu: View {
         Button("Open") { sessions.open(session) }
         if let live, live.isWorking { Button("Stop") { live.stop() } }
         if sessions.state.isNews(session) { Button("Mark as seen") { sessions.markSeen(session) } }
+        // What goes on is where it is by itself.
+        if ![.working, .needsAnswer].contains(session.activity), sessions.project(for: session) != nil {
+            let isResolved = model.group(of: session) == .resolved
+            Button(isResolved ? "Open it again" : "Mark as resolved") { model.mark(session, isResolved: !isResolved) }
+        }
         // Only a project's page has a place at the top for it.
         if let id = sessions.project(for: session) {
             Button(isPinned ? "Unpin" : "Pin to the top") { model.center.update { $0.setPinned(session.id, !isPinned) } }

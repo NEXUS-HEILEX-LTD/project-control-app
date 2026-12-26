@@ -34,8 +34,8 @@ struct SourcesView: View {
             PanelSection("What Project Control never does") {
                 Label("Imports leave out conversation text; conversations you run here stay encrypted on this Mac", systemImage: "text.badge.xmark")
                 Label("It never writes to the files Codex or Claude Code keep", systemImage: "lock.shield")
-                Label("No telemetry; instructions you send go only through the official Codex or Claude Code", systemImage: "network.slash")
-                Label("A handoff is copied, or saved and opened, only when you choose; continuing a session needs your instruction", systemImage: "doc.on.doc")
+                Label("No telemetry; what you send goes only through Codex, Claude Code, and, for pull requests, GitHub's own tool", systemImage: "network.slash")
+                Label("A handoff is copied, or saved and opened, only when you choose; a session goes on without you only where you allowed it", systemImage: "doc.on.doc")
             }
         }
         .navigationTitle("Sources & Privacy")

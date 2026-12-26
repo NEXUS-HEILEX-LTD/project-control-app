@@ -53,7 +53,7 @@ public actor CodexSessionConnection: SessionConnection {
     /// A new thread is made only with its first prompt, so that opening and
     /// closing a page leaves nothing behind in Codex.
     public func prepare() async throws {
-        let commands = await hub.commands(folder: target.folder)
+        let commands = target.reading == nil ? await hub.commands(folder: target.folder) : CodexHub.commands.filter { $0.name == "compact" }
         continuation.yield(.commands(commands))
         continuation.yield(.models(try await hub.models()))
         try await ready()
@@ -91,7 +91,13 @@ public actor CodexSessionConnection: SessionConnection {
                 "cwd": .string(target.folder), "sandbox": .string(access.sandbox), "approvalPolicy": .string(access.approval),
                 "approvalsReviewer": .string(access.reviewer)
             ]
+            if let folders = target.reading {
+                values["sandbox"] = nil; values["approvalPolicy"] = .string("never")
+                values["permissions"] = .string(ReadingOnly.codexRules); values["runtimeWorkspaceRoots"] = roots(folders)
+                values["config"] = ReadingOnly.codex(servers: try await hub.servers())
+            }
             if let model = target.settings.model { values["model"] = .string(model) }
+            if let words = target.instructions { values["developerInstructions"] = .string(words) }
             // Only the owner's own yes makes Codex load a project's settings.
             if !target.isTrusted { values["disableImplicitProjectTrust"] = .bool(true) }
             let result: RuntimeJSON
@@ -107,6 +113,9 @@ public actor CodexSessionConnection: SessionConnection {
                 result = try await hub.request("thread/fork", .object(values), timeout: 60)
             }
             guard let id = result["thread"]["id"].stringValue else { throw AgentRuntimeError.protocolFailure("Codex did not say which session it opened.") }
+            guard target.reading == nil || ReadingOnly.holds(result) else {
+                throw AgentRuntimeError.unavailable("This version of Codex cannot be kept to reading in your projects. Update Codex, or choose Claude Code for this.")
+            }
             if threadID != id || listening == nil { try await listen(to: id) }
             threadID = id; target.start = .resume(id); isLoaded = true
             continuation.yield(.identity(id))
@@ -120,6 +129,8 @@ public actor CodexSessionConnection: SessionConnection {
             throw error
         }
     }
+
+    private func roots(_ folders: [String]) -> RuntimeJSON { .array(([target.folder] + folders).map(RuntimeJSON.string)) }
 
     private func listen(to id: String) async throws {
         try await hub.connect()
@@ -144,7 +155,8 @@ public actor CodexSessionConnection: SessionConnection {
         if event.method == CodexEvent.restarted { isLoaded = false; return }
         if let id = event.requestID {
             let key = id.compactText
-            guard let request = CodexRequests.request(key, event.method, event.values, step: event.values["itemId"].stringValue.flatMap { reader.running[$0] },
+            // One that only reads asks for nothing, and nobody is there to allow it.
+            guard target.reading == nil, let request = CodexRequests.request(key, event.method, event.values, step: event.values["itemId"].stringValue.flatMap { reader.running[$0] },
                                                       folder: target.folder, asker: event.agent) else {
                 // Nobody can say what it asks for, so nobody can allow it.
                 let hub = hub
@@ -327,6 +339,7 @@ public actor CodexSessionConnection: SessionConnection {
             tell(.phase(.working(since: now)))
             let runs = try await tell(prompts.flatMap(\.runs), in: threadID), first = prompts[0]
             if Self.isRequest(first) {
+                guard target.reading == nil || !first.text.hasPrefix("/review") else { throw AgentRuntimeError.unavailable("There are no changes to review here. Ask a session of the project for it.") }
                 // Codex does not echo these.
                 continuation.yield(.read(first.entry(.sent), id: first.id, at: Date()))
                 try await run(first, in: threadID)
@@ -368,14 +381,18 @@ public actor CodexSessionConnection: SessionConnection {
         var values: [String: RuntimeJSON] = [
             "threadId": .string(threadID), "cwd": .string(target.folder),
             "approvalPolicy": .string(access.approval), "approvalsReviewer": .string(access.reviewer),
-            "sandboxPolicy": settings.level.codexSandboxPolicy(folder: target.folder)
+            "sandboxPolicy": settings.level.codexSandboxPolicy(folder: target.folder, others: target.folders)
         ]
+        if let folders = target.reading {
+            // The rules came with the thread. A policy here would replace them.
+            values["sandboxPolicy"] = nil; values["approvalPolicy"] = .string("never"); values["runtimeWorkspaceRoots"] = roots(folders)
+        }
         if let model = settings.model { values["model"] = .string(model) }
         if let effort = settings.effort { values["effort"] = .string(effort) }
         // Codex stays in a mode until told otherwise.
         if let model = settings.model ?? model {
             values["collaborationMode"] = .object([
-                "mode": .string(settings.level == .plan ? "plan" : "default"),
+                "mode": .string(settings.level == .plan && target.reading == nil ? "plan" : "default"),
                 "settings": .object(["model": .string(model), "reasoning_effort": settings.effort.map(RuntimeJSON.string) ?? .null, "developer_instructions": .null])
             ])
         }
@@ -386,6 +403,7 @@ public actor CodexSessionConnection: SessionConnection {
         var input = prompt.pictures.map { picture in
             RuntimeJSON.object(["type": .string("image"), "url": .string("data:\(picture.type);base64," + picture.data.base64EncodedString())])
         }
+        if let facts = prompt.facts { input.insert(.object(["type": .string("text"), "text": .string(SessionFacts.wrapped(facts))]), at: 0) }
         if !prompt.text.isEmpty { input.append(.object(["type": .string("text"), "text": .string(prompt.text)])) }
         input += prompt.skills.compactMap { skill in
             skill.skillPath.map { .object(["type": .string("skill"), "name": .string(skill.name), "path": .string($0)]) }
@@ -443,7 +461,11 @@ public actor CodexSessionConnection: SessionConnection {
         target.settings = settings
     }
 
+    /// Every turn names the folders anew.
+    public func read(in folders: [String]) { if target.reading != nil { target.reading = folders } }
+
     public func allow(fullAccess: Bool, trust: Bool) async {
+        guard target.reading == nil else { return }
         target.allowsFullAccess = fullAccess; target.isTrusted = trust
         if !fullAccess, target.settings.level == .full {
             target.settings.level = .ask

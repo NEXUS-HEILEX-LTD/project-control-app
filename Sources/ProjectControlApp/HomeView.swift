@@ -53,7 +53,7 @@ struct HomeView: View {
 
     private var subtitle: String {
         guard sessions.isEnabled else { return "" }
-        let waiting = today.waitingCount, working = today.working.count
+        let waiting = sessions.waitingCount, working = today.working.count
         if waiting == 0, working == 0 { return "All quiet" }
         return [waiting == 0 ? nil : "\(waiting) waiting for you", working == 0 ? nil : "\(working) working"].compactMap { $0 }.joined(separator: ", ")
     }
@@ -83,6 +83,12 @@ struct HomeView: View {
             Notice(text: "\(provider.displayName) cannot work here yet. \(workspace.readiness[provider]?.detail ?? "")") {
                 Button("Check again") { Task { await workspace.checkEngines() } }.disabled(workspace.isCheckingEngines)
             }
+        }
+        ForEach(model.routines.schedules.filter { $0.problem != nil }) { schedule in
+            Notice(text: "\(model.routines.name(schedule)): “\(CloudBrief.line(schedule.prompt, 80))” did not run\(schedule.missedAt.map { " " + ScheduleText.missed($0) } ?? ""). \(schedule.problem ?? "")") {
+                Button("Run it now") { Task { await model.routines.run(schedule.id, isOwners: true) } }
+                Button("OK") { model.routines.forgetProblem(schedule.id) }
+            }.accessibilityIdentifier("project-control.home.schedule-problem")
         }
         if !center.isOn { if hasFolders { ConnectCard(sessions: sessions, workspace: workspace) } else { SetupSteps(model: model) } }
         if sessions.isEnabled, !problems.isEmpty || sessions.notice != nil || model.repositoryProblem != nil {
@@ -123,15 +129,16 @@ struct HomeView: View {
         let fleet = model.fleet!, missions = fleet.shown, plan = fleet.orders.first { $0.step == .planned && $0.plan?.isAnswer == false }?.id
         ForEach(fleet.orders) { OrderCard(order: $0, model: model, hasKey: $0.id == plan) }
         if sessions.isEnabled || !today.needsAnswer.isEmpty || !today.working.isEmpty {
-            let rows = today.needsAnswer + today.news
-            if !rows.isEmpty {
+            let rows = today.needsAnswer + today.news, talks = model.talks.waiting()
+            if !rows.isEmpty || !talks.isEmpty {
                 section {
-                    GroupTitle(title: "Needs you", count: rows.count) {
+                    GroupTitle(title: "Needs you", count: rows.count + talks.count) {
                         if !today.news.isEmpty {
                             Button("Mark results as seen") { sessions.markAllSeen() }.buttonStyle(.link)
                                 .accessibilityIdentifier("project-control.home.mark-all-seen")
                         }
                     }
+                    ForEach(talks) { TalkCard(talk: $0, model: model) }
                     waiting(rows, hasKey: plan == nil)
                 }
             }

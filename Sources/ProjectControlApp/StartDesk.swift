@@ -23,8 +23,15 @@ final class StartDesk {
     private(set) var warm: LiveSession?
     /// Goes up when the prompt should take the keyboard.
     private(set) var focusCount = 0
-    /// The next prompt runs in the cloud. Then nothing gets ready on this Mac.
-    var isForCloud = false { didSet { keepWarm() } }
+    /// Where the next prompt runs, where the owner chose that for it.
+    private var chosenPlace: WorkPlace?
+    /// What they chose, or else how the project works as a rule. Only in the
+    /// project's own folder a session gets ready while they write.
+    var place: WorkPlace { chosenPlace ?? (isForAll ? center.fleet?.settings.place : center.copies?.usualPlace(in: folders.first)) ?? .folder }
+    var isForCloud: Bool {
+        get { place == .cloud }
+        set { choose(place: newValue ? .cloud : nil) }
+    }
     @ObservationIgnored private unowned let center: CommandCenter
     /// Where the text is kept that was not sent.
     @ObservationIgnored private let key: String
@@ -37,12 +44,25 @@ final class StartDesk {
     var tool: AgentProvider { tools.first ?? center.preferredTool(in: folders.first) }
     var shownTools: [AgentProvider] { tools.isEmpty ? [tool] : tools }
     var count: Int { folders.count * shownTools.count }
-    func settings(_ tool: AgentProvider) -> SessionSettings { chosen[tool] ?? center.choices.startSettings(tool) }
+    func settings(_ tool: AgentProvider) -> SessionSettings { chosen[tool] ?? center.startSettings(tool, in: folders.first) }
 
     /// Home's line speaks to all projects, unless the owner chose some. A
     /// command for the shell needs a folder and never goes to all.
     var isForAll: Bool { isHome && !draft.isShell && center.fleet?.speaksToAll == true }
     private var isHome: Bool { key == CommandState.startPage }
+    /// Whose line it is. Nil on Home.
+    var project: ProjectID? { isHome ? nil : ProjectID(rawValue: String(key.dropFirst(CommandState.startPage.count + 1))) }
+    /// The line of this project speaks to its Manager, who gives the work to one
+    /// session or to several. It stays so until the owner chooses a tool.
+    var asksManager: Bool { project.map { center.choices.contexts[$0.rawValue]?.asksManager == true } ?? false }
+    /// What is written goes to the Manager, of all projects or of this one.
+    var isForManager: Bool { isForAll || asksManager && !draft.isShell }
+
+    func choose(manager: Bool) {
+        guard let project, manager != asksManager else { return }
+        center.update { $0.change(project) { $0.asksManager = manager } }
+        keepWarm()
+    }
 
     func focus() { focusCount += 1 }
 
@@ -61,7 +81,7 @@ final class StartDesk {
     func choose(folders: [String]) {
         didChooseFolder = !folders.isEmpty
         if isHome, didChooseFolder, !draft.isShell { center.fleet?.ask(all: false) }
-        place(folders)
+        stand(folders)
     }
 
     func chooseAll() { center.fleet?.ask(all: true); keepWarm() }
@@ -70,10 +90,10 @@ final class StartDesk {
     /// already never goes elsewhere.
     func offer(_ folders: [String]) {
         guard !didChooseFolder, !folders.isEmpty, folders != self.folders, self.folders.isEmpty || draft.isEmpty else { return }
-        place(folders)
+        stand(folders)
     }
 
-    private func place(_ folders: [String]) {
+    private func stand(_ folders: [String]) {
         self.folders = folders
         // The tool last used in a folder comes with it, until one is chosen.
         if !didChooseTool { tools = [] }
@@ -84,7 +104,9 @@ final class StartDesk {
         choose(folders: folders.contains(folder) ? folders.filter { $0 != folder } : folders + [folder])
     }
 
-    func choose(tools: [AgentProvider]) { self.tools = tools; didChooseTool = true; keepWarm() }
+    func choose(tools: [AgentProvider]) { self.tools = tools; didChooseTool = true; choose(manager: false); keepWarm() }
+    /// Nil: how the project works as a rule.
+    func choose(place: WorkPlace?) { chosenPlace = place; keepWarm() }
 
     func change(_ settings: SessionSettings) {
         for tool in shownTools {
@@ -98,10 +120,11 @@ final class StartDesk {
 
     /// Called when the owner begins to write, and when the target changes. The
     /// one that is kept ready is no session of the owner's yet: no other page
-    /// shows it, so it can go when another one is needed.
-    func keepWarm() {
-        if let warm, isForAll || isForCloud || prepared(tool, in: folders.first) == nil { self.warm = nil; center.discard(warm) }
-        guard warm == nil, draft.hasPrompt, !draft.isShell, !isForAll, !isForCloud, center.isOn, let folder = folders.first else { return }
+    /// shows it, so it can go when another one is needed. `isAnew`: what new
+    /// sessions are told has changed.
+    func keepWarm(isAnew: Bool = false) {
+        if let warm, isAnew || isForManager || place != .folder || prepared(tool, in: folders.first) == nil { self.warm = nil; center.discard(warm) }
+        guard warm == nil, draft.hasPrompt, !draft.isShell, !isForManager, place == .folder, center.isOn, let folder = folders.first else { return }
         let session = center.new(tool, in: folder, settings: settings(tool))
         warm = session
         session.prepare()
@@ -129,12 +152,18 @@ final class StartDesk {
         choose(folders: folders)
     }
 
-    /// Gives the command to the Manager, who divides it among all projects.
+    /// Gives the command to the Manager, who divides it among all projects, or
+    /// among the sessions of this one.
     private func give() {
         guard center.isOn, draft.hasWords, let fleet = center.fleet else { return }
         let text = draft.text, pictures = draft.pictures
-        // The cloud is chosen for one command, and not for the next one.
-        if SignIn.isCommand(text) { fleet.signIn() } else { fleet.give(text, pictures, inCloud: isForCloud); draft.pictures = []; isForCloud = false }
+        if SignIn.isCommand(text) { fleet.signIn() } else {
+            // What is not taken stays where it was written.
+            guard fleet.give(text, pictures, in: place, isChosen: chosenPlace != nil, about: project) == nil else { return }
+            if let chosenPlace, project != nil { center.copies?.remember(chosenPlace, in: folders) }
+            // The cloud is chosen for one command, and not for the next one.
+            draft.pictures = []; chosenPlace = nil
+        }
         draft.text = ""
         keep()
     }
@@ -142,7 +171,7 @@ final class StartDesk {
     /// Starts a session for every project and tool, each with the same prompt.
     /// A command runs once in every project.
     func send() -> [LiveSession] {
-        if isForAll { give(); return [] }
+        if isForManager { give(); return [] }
         guard draft.isReady, !draft.isShell || !folders.isEmpty else { return [] }
         if let command = draft.takeCommand() {
             run(command, in: folders)
@@ -166,10 +195,16 @@ final class StartDesk {
             for session in made { session.send(text: text, pictures: pictures, beside: session === made.last ? nil : made.last) }
             started += made
         }
-        if let warm, !started.contains(where: { $0 === warm }) { center.discard(warm) }
-        warm = nil; chosen = [:]; tools = []; didChooseTool = false; didChooseFolder = true
-        if folders.count > 1 { folders = Array(folders.prefix(1)) }
+        if chosenPlace == .folder { center.copies?.remember(.folder, in: folders) }
+        sent(started)
         return started
+    }
+
+    /// The next prompt begins with what is usual again.
+    func sent(_ started: [LiveSession] = []) {
+        if let warm, !started.contains(where: { $0 === warm }) { center.discard(warm) }
+        warm = nil; chosen = [:]; tools = []; didChooseTool = false; didChooseFolder = true; chosenPlace = nil
+        if folders.count > 1 { folders = Array(folders.prefix(1)) }
     }
 }
 
@@ -202,7 +237,8 @@ struct PromptLine: View {
                 ShellConsole(shell: desk.shell, name: name) { desk.runAgain($0) }
             }
             CloudNote(cloud: model.cloud, desk: desk)
-            Composer(draft: desk.draft, center: center, handle: handle, chips: AnyView(chips)) { desk.isForAll ? allContext : model.cloud.context(context, for: desk) }
+            CopyNote(copies: model.copies, desk: desk)
+            Composer(draft: desk.draft, center: center, handle: handle, chips: AnyView(chips)) { desk.isForManager ? managerContext : model.copies.context(model.cloud.context(context, for: desk), for: desk) }
         }
             .modifier(Docked())
             .task {
@@ -236,17 +272,19 @@ struct PromptLine: View {
             interrupt: { desk.shell.interrupt() }, background: { desk.shell.background() })
     }
 
-    /// While the line speaks to all projects, it goes to the Manager and not to
-    /// a session. "!" still runs in the project that was chosen last.
-    private var allContext: ComposerContext {
+    /// While the line speaks to the Manager, of all projects or of this one, it
+    /// goes to no session. "!" still runs in the project that was chosen last.
+    private var managerContext: ComposerContext {
         let fleet = model.fleet!, hasWords = desk.draft.hasWords || desk.draft.pictures.isEmpty, canGo = !desk.isForCloud || desk.draft.pictures.isEmpty
-        return ComposerContext(provider: fleet.settings.tool ?? fleet.thinker, settings: SessionSettings(level: fleet.settings.level), commands: [SignIn.command],
-            appCommands: { AppCommand.place(nil, model, folder: nil, project: nil, tool: fleet.thinker) + [AppCommand.tool(fleet), AppCommand.cloud(model.cloud, desk)] },
-            placeholder: "Say what should be done in all your projects, or ask about them", history: { center.typedPrompts.map(\.text) }, recent: { center.typedPrompts.map(\.text) },
+        return ComposerContext(provider: project == nil ? fleet.settings.tool ?? fleet.thinker : desk.tool, settings: SessionSettings(level: fleet.settings.level), commands: [SignIn.command],
+            appCommands: { project == nil ? AppCommand.place(nil, model, folder: nil, project: nil, tool: fleet.thinker) + [AppCommand.tool(fleet)] + AppCommand.places(model, desk) : commands },
+            placeholder: project.map { "Say what should be done in \(model.projectName($0)), or ask about it. The Manager gives it to one session or to several." } ?? "Say what should be done in all your projects, or ask about them",
+            history: { written }, recent: { center.typedPrompts.map(\.text) },
             showsModel: false, isForAll: true,
-            blocked: !center.isOn ? "Allow Project Control to run Codex and Claude Code first." : !canGo ? "Pictures cannot go to the cloud from here. Take them out first." : hasWords ? nil : "Say what should be done with it.",
+            blocked: !center.isOn ? "Allow Project Control to run Codex and Claude Code first." : project != nil && desk.folders.isEmpty ? "This project has no folder on this Mac."
+                : !canGo ? "Pictures cannot go to the cloud from here. Take them out first." : hasWords ? nil : "Say what should be done with it.",
             shell: desk.folders.first.map { .init(root: $0, folder: desk.shell.folder(from: $0), count: desk.folders.count, history: center.ranCommands) },
-            projects: { ProjectTag.all(model) }, dispatch: { dispatch($0, $1) }, staysHere: false, show: { model.show($0) },
+            projects: { ProjectTag.all(model) }, dispatch: { dispatch($0, $1) }, staysHere: project != nil, show: { model.show($0) },
             change: { settings in fleet.change { $0.level = settings.level } }, send: { _ in start() },
             interrupt: { desk.shell.interrupt() }, background: { desk.shell.background() })
     }
@@ -254,7 +292,7 @@ struct PromptLine: View {
     /// What the app itself does from here when it is typed.
     private var commands: [AppCommand] {
         let folder = desk.folders.first
-        return AppCommand.place(project.map(SidebarItem.project), model, folder: folder, project: project ?? folder.flatMap { sessions.project(in: $0)?.id }, tool: desk.tool) + AppCommand.desk(desk) + [AppCommand.cloud(model.cloud, desk)]
+        return AppCommand.place(project.map(SidebarItem.project), model, folder: folder, project: project ?? folder.flatMap { sessions.project(in: $0)?.id }, tool: desk.tool) + AppCommand.desk(desk) + AppCommand.places(model, desk)
     }
 
     /// What was sent before, from Home anywhere, from a project there.
@@ -279,7 +317,7 @@ struct PromptLine: View {
     }
 
     private func start() {
-        if model.cloud.send(desk) { return }
+        if model.cloud.send(desk) || model.copies.send(desk) { return }
         let started = desk.send()
         // One session is watched; several are followed from here.
         if started.count == 1, let session = started.first { model.show(session) }
@@ -292,7 +330,8 @@ struct PromptLine: View {
             let folders = model.workspace.paths(for: project)
             if folders.count > 1 { checkouts(folders) }
         } else { projects }
-        if desk.isForAll { FleetToolChip(fleet: model.fleet); CloudChip(fleet: model.fleet, desk: desk) } else if !desk.draft.isShell { tools; CloudChip(cloud: model.cloud, desk: desk) }
+        if desk.isForAll { FleetToolChip(fleet: model.fleet); PlaceChip(fleet: model.fleet, desk: desk) }
+        else if !desk.draft.isShell { tools; if desk.asksManager { PlaceChip(fleet: model.fleet, desk: desk) } else { PlaceChip(model: model, desk: desk) } }
     }
 
     private var projects: some View {
@@ -348,7 +387,7 @@ struct PromptLine: View {
     }
 
     private var tools: some View {
-        ToolChip(tools: desk.shownTools, choices: [[.claude], [.codex], [.claude, .codex]]) { desk.choose(tools: $0) }
+        ToolChip(tools: desk.shownTools, choices: [[.claude], [.codex], [.claude, .codex]], isManaged: project == nil ? nil : desk.asksManager, askManager: { desk.choose(manager: true); handle.focus() }) { desk.choose(tools: $0) }
     }
 }
 
@@ -356,24 +395,38 @@ struct PromptLine: View {
 struct ToolChip: View {
     let tools: [AgentProvider]
     let choices: [[AgentProvider]]
+    /// Where the Manager of the project can have it as well. True: it does.
+    var isManaged: Bool?
+    var askManager: () -> Void = {}
     let choose: ([AgentProvider]) -> Void
+
+    static let manager = "The Manager of this project"
+    static let managerDetail = "Gives it to one session, or divides it among several, and answers questions itself. You see its plan first."
 
     var body: some View {
         Menu {
             ForEach(choices, id: \.self) { choice in
                 Button { choose(choice) } label: {
                     let name = choice.count > 1 ? "Both, to compare" : choice[0].displayName
-                    if tools == choice { Label(name, systemImage: "checkmark") } else { Text(name) }
-                    if choice.count > 1 { Text("Two sessions in the same folder. Choose “Plan first” so that they do not change the same files.") }
+                    if tools == choice, isManaged != true { Label(name, systemImage: "checkmark") } else { Text(name) }
+                    if choice.count > 1 { Text("Two sessions with the same prompt. Give each its own branch, or choose “Plan first”, so that they do not change the same files.") }
+                }
+            }
+            if let isManaged {
+                Divider()
+                Button(action: askManager) {
+                    if isManaged { Label(Self.manager, systemImage: "checkmark") } else { Text(Self.manager) }
+                    Text(Self.managerDetail)
                 }
             }
         } label: {
-            ChipLabel(words: tools.count > 1 ? "Both" : tools.first.map(ToolTag.shortName) ?? "") {
-                ForEach(tools) { Image(systemName: ToolTag.symbol($0)).font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary) }
+            ChipLabel(words: isManaged == true ? "Manager" : tools.count > 1 ? "Both" : tools.first.map(ToolTag.shortName) ?? "") {
+                if isManaged == true { Image(systemName: "square.stack.3d.up").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.accentColor) }
+                else { ForEach(tools) { Image(systemName: ToolTag.symbol($0)).font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary) } }
             }
         }
-        .menuStyle(.button).buttonStyle(ChipStyle()).menuIndicator(.hidden).help("The tool that does it")
-        .accessibilityLabel("Tool: " + tools.map(\.displayName).joined(separator: " and ")).accessibilityIdentifier("project-control.home.tool").layoutPriority(1)
+        .menuStyle(.button).buttonStyle(ChipStyle()).menuIndicator(.hidden).help(isManaged == true ? "The Manager says who does it" : "The tool that does it")
+        .accessibilityLabel(isManaged == true ? "Goes to the Manager of this project" : "Tool: " + tools.map(\.displayName).joined(separator: " and ")).accessibilityIdentifier("project-control.home.tool").layoutPriority(1)
     }
 }
 

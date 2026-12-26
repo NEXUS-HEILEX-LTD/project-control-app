@@ -91,11 +91,15 @@ struct WorkspaceSettingsView: View {
                 }),
                 identifier: "project-control.settings.session-list").disabled(!workspace.isReady)
             SettingToggle(title: "Work in them here",
-                detail: "Runs the two tools you installed, with your own sign-in and in the folder you choose, when you send something. Their own rules and settings apply, and what those do not allow is asked here. While this is off, Project Control starts no session. Tasks\(workspace.hasTokenCounter ? " and token counting" : "") work without it.",
+                detail: "Runs the two tools you installed, with your own sign-in and in the folder you choose, when you send something or scheduled it. Their own rules and settings apply, and what those do not allow is asked here. While this is off, Project Control starts no session. Tasks\(workspace.hasTokenCounter ? " and token counting" : "") work without it.",
                 isOn: Binding(get: { center.isOn }, set: { enabled in
                     if enabled { Task { await sessions.connect() } } else { ask(.work) }
                 }),
                 identifier: "project-control.settings.engine-access").disabled(!workspace.isReady)
+            SettingToggle(title: "Keep this Mac awake while a session works",
+                detail: "It then does not go to sleep by itself in the middle of a turn. The display still turns off, and closing the lid still puts the Mac to sleep. For commands to all projects and for scheduled prompts this is always so.",
+                isOn: Binding(get: { center.choices.keepsAwake }, set: { isOn in center.update { $0.keepsAwake = isOn }; model.fleet.stayAwake() }),
+                identifier: "project-control.settings.keep-awake").disabled(!workspace.isReady)
             SettingToggle(title: "Notify me when a session starts waiting",
                 detail: "A notification shows the project and the session's title. macOS keeps it in Notification Center until you clear it.",
                 isOn: Binding(get: { workspace.state.sessions.notifies }, set: { enabled in Task { notificationProblem = await !sessions.setNotifications(enabled) } }),
@@ -161,9 +165,9 @@ struct WorkspaceSettingsView: View {
     }
 
     private var everyProject: some View {
-        PanelSection("Commands to all projects", footer: "Each of its sessions works in its project's folder. It pushes, publishes, and deletes nothing unless your command says so. In the cloud it pushes a branch of its own, and nothing else.") {
+        PanelSection("Commands to all projects", footer: "The sessions work where you choose: in each project's folder, on branches of their own, or in the cloud. They push, publish, and delete nothing unless your command says so. In the cloud each pushes a branch of its own, and nothing else.") {
             SettingToggle(title: "Start at once",
-                detail: "The Manager's plan is carried out without showing it to you first. It then learns nothing that others wrote in projects you have not said you trust.",
+                detail: "The Manager's plan is carried out without showing it to you first. It then looks only into folders that you have said you trust.",
                 isOn: Binding(get: { model.fleet.settings.startsAtOnce }, set: { isOn in model.fleet.change { $0.startsAtOnce = isOn } }),
                 identifier: "project-control.settings.fleet-at-once")
             VStack(alignment: .leading, spacing: 8) {
@@ -173,6 +177,33 @@ struct WorkspaceSettingsView: View {
                     VStack(alignment: .leading, spacing: 6) { FleetToolChip(fleet: model.fleet); FleetChoices(fleet: model.fleet).padding(.leading, -8) }
                 }
             }
+            LabeledContent {
+                Picker("The Manager thinks with", selection: Binding(get: { model.fleet.settings.manager }, set: { tool in model.fleet.change { $0.manager = tool } })) {
+                    Text("The tool for new sessions").tag(AgentProvider?.none)
+                    ForEach(AgentProvider.allCases.reversed()) { Text($0.displayName).tag(AgentProvider?.some($0)) }
+                }.labelsHidden().fixedSize().accessibilityIdentifier("project-control.settings.manager-tool")
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("The Manager thinks with").fontWeight(.medium)
+                    Text("If that one cannot work, the Manager uses the other one.").font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Which model the Manager uses").fontWeight(.medium)
+                ViewThatFits(in: .horizontal) { HStack(spacing: 18) { managerModels }; VStack(alignment: .leading, spacing: 6) { managerModels } }
+            }
+        }
+    }
+
+    private var managerModels: some View {
+        ForEach(AgentProvider.allCases.reversed()) { tool in
+            HStack(spacing: 4) {
+                ToolTag(provider: tool)
+                // How long it thinks is chosen beside its own line.
+                ModelMenu(context: ComposerContext(provider: tool, settings: SessionSettings(model: model.fleet.settings.managerModels[tool.rawValue], effort: nil, level: .plan),
+                    models: center.models(tool).map { var model = $0; model.efforts = []; return model }, placeholder: "",
+                    change: { next in model.fleet.change { $0.managerModels[tool.rawValue] = next.model } }, send: { _ in }))
+            }.accessibilityElement(children: .contain).accessibilityIdentifier("project-control.settings.manager-model-\(tool.rawValue)")
         }
     }
 

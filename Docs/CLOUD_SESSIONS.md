@@ -5,8 +5,8 @@ when Project Control quits. It can also run **in the cloud**, on the computers o
 Anthropic (Claude Code) or OpenAI (Codex). Then it goes on while this Mac sleeps or is
 off, and no limit of this Mac counts for it.
 
-This Mac stays the default. You choose the cloud yourself, each time, for one prompt or for
-one command to all projects.
+This Mac stays the default. You choose the cloud yourself, each time: for one prompt, for one
+command, or for a prompt that you schedule.
 
 ## Before the first one
 
@@ -29,7 +29,11 @@ cloud will not have, because it is only on this Mac: commits that are not pushed
 changed files. Write what should be done, and press Return.
 
 One prompt can go to several projects and to both tools. Pictures cannot go there from
-here. After the prompt has gone out, the choice is "This Mac" again.
+here. After the prompt has gone out, the choice is what it was before: "This Mac" or "Own
+branch". `/cloud` does the same from the keys.
+
+A prompt that you [schedule](PERSONAL_WORKSPACE.md#at-set-times) can run in the cloud as well.
+It goes out while Project Control is open and your Mac is awake, and then it needs neither.
 
 ## A command to all projects
 
@@ -64,7 +68,8 @@ no answer, and no round of a command, before you are asked again. You can still 
 backup takes the permission back as well.
 
 - **Your prompt** goes to the maker of the tool, with a few lines from Project Control:
-  which branch the session uses, and how it says how far it is.
+  which branch the session uses, and how it says how far it is. Where you have written
+  instructions for the project, or its sessions remember something, that goes along.
 - **The project's files** come from GitHub: the whole repository, not only what a session
   reads. What is only on this Mac stays here.
 - **Claude Code can also send the repository from this Mac** where Anthropic cannot read it
@@ -82,7 +87,8 @@ seconds, where other programs of your account could read it. Its own way to star
 for that.
 
 Project Control keeps on this Mac, in its encrypted checkpoint: the name of the project's
-repository, the branch, the title, the state, the last words of the session, and its ID.
+repository, the branch, the title, the state, the last words of the session, its ID, and how its
+pull request stands.
 A prompt that did not go out is kept there until it does. The conversation itself is only in
 memory, and gone when the app quits.
 
@@ -127,14 +133,19 @@ still uses your plan.
   not committed, if another session works in the project, or if Git is in the middle of
   something, your files stay as they are and only the branch is made.
 - **Only fetch the branch** makes the branch and changes nothing else.
-- **Make a pull request on GitHub…** opens GitHub's own page for it.
+- **Pull request…** opens one for its branch, and shows from then on how it stands. Its session
+  can repair what fails, with a click or by itself. In the cloud a session pushes its own
+  commits. It works as for a session on this Mac; the
+  [workspace guide](PERSONAL_WORKSPACE.md#pull-requests) has all of it. Without GitHub's program
+  `gh` you finish the pull request on GitHub's page.
 - **Bring the conversation to Terminal** (Claude Code) runs `claude --teleport` there. It
   needs a project without uncommitted changes.
 - **Continue on this Mac…** opens a new session here with a first prompt about the branch.
   You read it and send it.
 
-Project Control commits nothing, pushes nothing, and deletes nothing. It moves a branch of
-yours only forward, and only one that has no commits of its own.
+For a session in the cloud Project Control commits nothing, pushes nothing, and deletes
+nothing. It opens and merges a pull request only by your click. It moves a branch of yours only
+forward, and only one that has no commits of its own.
 
 ## If something goes wrong
 
@@ -173,6 +184,7 @@ What Project Control uses instead, all of it official:
 | `CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1`, so that no repository is sent from this Mac | [Environment variables](https://code.claude.com/docs/en/env-vars#features-that-need-feature-flag-fetching) |
 | `codex exec --cloud --json`, `codex exec resume --cloud --json <ID>`, `codex resume --cloud <ID>` | `codex --help` and `codex exec --help`; [source](https://github.com/openai/codex/tree/rust-v0.179.0/codex-rs/exec/src). OpenAI's pages about [Codex Cloud](https://learn.chatgpt.com/docs/cloud) do not describe these options |
 | `git ls-remote`, `git fetch`, `git branch`, `git switch`, `git merge --ff-only` | Git |
+| `gh pr create`, `gh pr view`, `gh pr merge`, and the like, for pull requests | [GitHub's program](https://cli.github.com/manual/) |
 
 The app uses no other interface of the makers, reads no sign-in of the tools, and scrapes no
 page.
@@ -185,7 +197,8 @@ page.
 - `Sources/ProjectControlApp/`: `CloudCenter` starts, follows, answers, stops, and brings
   home. `CloudDesk` is the choice in the command line and the window about what leaves this
   Mac, `CloudPage` the page, `CloudMarks` the signs and menus. `FleetCloud` lets the sessions
-  of a command to all projects run there.
+  of a command to all projects run there. `PullCenter` follows their pull requests, with those of
+  sessions on this Mac.
 - Git for the cloud runs only in folders you trust, because it uses the project's own Git
   settings. No hook runs, and the `ext::` transport is off.
 

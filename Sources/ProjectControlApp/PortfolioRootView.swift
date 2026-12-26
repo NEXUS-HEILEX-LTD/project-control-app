@@ -38,6 +38,8 @@ struct PortfolioRootView: View {
                 .overlay { if model.showsSwitcher { switcher } }
                 .modifier(SignInWindow(center: model.center))
                 .modifier(CloudWindow(cloud: model.cloud))
+                .modifier(CopyWindow(copies: model.copies))
+                .modifier(PullWindows(pulls: model.pulls, copies: model.copies))
                 .modifier(ProjectDialogs(model: model))
             }
         }
@@ -69,7 +71,10 @@ struct PortfolioRootView: View {
         case .projects: ProjectsView(model: model)
         case .work: WorkView(model: model)
         case .usage: UsageView(model: model)
-        case .manager: ManagerView(workspace: model.workspace, center: model.center, openSettings: { model.open(.settings) }, command: { model.commandAll($0) })
+        case .manager:
+            if model.showsPlans {
+                ManagerView(workspace: model.workspace, center: model.center, openSettings: { model.open(.settings) }, command: { model.commandAll($0) }, back: { model.showsPlans = false })
+            } else { ManagerPage(model: model) }
         case .attention: AttentionView(model: model)
         case .overview: OverviewView(model: model)
         case .relationships: RelationshipsView(model: model)
@@ -331,7 +336,7 @@ struct MenuBarSummaryView: View {
 struct MenuBarLabel: View {
     @ObservedObject var sessions: SessionCenter
     var body: some View {
-        let count = sessions.today.waitingCount
+        let count = sessions.waitingCount
         Label(count == 0 ? "Project Control" : "\(count)", systemImage: count == 0 ? "tray" : "tray.full.fill")
             .labelStyle(.titleAndIcon)
             .accessibilityLabel(count == 0 ? "Project Control, nothing waits for you" : "Project Control, \(count.of("session")) \(count == 1 ? "waits" : "wait") for you")

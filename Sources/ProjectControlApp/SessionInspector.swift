@@ -25,7 +25,7 @@ struct SessionInspector: View {
                 .pickerStyle(.segmented).labelsHidden().padding(12)
             Divider()
             switch part {
-            case .changes: ChangesPane(session: session, chosen: $chosen, write: write)
+            case .changes: ChangesPane(session: session, center: center, chosen: $chosen, write: write)
             case .plan: PlanPane(session: session)
             case .details: DetailsPane(session: session, center: center, listed: listed)
             }
@@ -35,20 +35,33 @@ struct SessionInspector: View {
     }
 }
 
-/// Everything changed in the folder since the last commit. Reading only: the
-/// app itself never writes to the repository.
+/// Everything changed in the folder since the last commit, and on a branch of
+/// its own all that the branch would bring. Reading only.
 private struct ChangesPane: View {
     let session: LiveSession
+    let center: CommandCenter
     @Binding var chosen: String?
     let write: (String) -> Void
     @State private var changes: WorkingChanges?
     @State private var isRead = false
     @State private var problem: String?
     @State private var open: Set<String> = []
+    @State private var showsBranch = true
+
+    /// What its branch began with, or what the project has of it by now.
+    private var start: String? {
+        guard let copies = center.copies, let copy = copies.copy(in: session.folder), copy.removedAt == nil else { return nil }
+        return copies.sight(copy.id).work.map { copies.isTaken(copy, $0) ? $0.tip : $0.base } ?? copy.startCommit
+    }
+    private var base: String? { showsBranch ? start : nil }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
+                if start != nil {
+                    Picker("Show", selection: $showsBranch) { Text("All of its branch").tag(true); Text("Not committed").tag(false) }.pickerStyle(.segmented).labelsHidden().padding(.bottom, 4)
+                        .accessibilityIdentifier("project-control.session.changes-since")
+                }
                 if let problem { Notice(problem) }
                 if let changes {
                     HStack(spacing: 8) {
@@ -56,12 +69,12 @@ private struct ChangesPane: View {
                         Spacer(minLength: 0)
                         if !changes.files.isEmpty { ChangeCounts(added: changes.added, removed: changes.removed) }
                     }.padding(.horizontal, 4)
-                    if changes.files.isEmpty { QuietLine(text: "Everything is committed.", color: Palette.done).panel(radius: 10) }
+                    if changes.files.isEmpty { QuietLine(text: changes.since == nil ? "Everything is committed." : "It has nothing that the project does not have.", color: Palette.done).panel(radius: 10) }
                     ForEach(changes.files) { file in
                         FileChangeRow(file: file, changes: changes, isOpen: Binding { open.contains(file.id) } set: { if $0 { open.insert(file.id) } else { open.remove(file.id) } })
                     }
                     if changes.isCut { Text("There are more files than can be shown.").font(.callout).foregroundStyle(.secondary) }
-                    if !changes.files.isEmpty {
+                    if !changes.files.isEmpty, changes.since == nil {
                         Button("Ask it to commit…") { write("Commit the changes with a fitting message.") }
                             .help("Types the request into the composer. You send it.").padding(.top, 4)
                     }
@@ -80,7 +93,7 @@ private struct ChangesPane: View {
             }.padding(12)
         }
         .overlay { if !isRead { ProgressView().controlSize(.small) } }
-        .task(id: "\(session.id)/\(session.changeCount)") { await read() }
+        .task(id: "\(session.id)/\(session.changeCount)/\(base ?? "")") { await read() }
         .onChange(of: chosen) { reveal() }
     }
 
@@ -89,7 +102,8 @@ private struct ChangesPane: View {
         if isRead { try? await Task.sleep(for: .milliseconds(400)) }
         guard !Task.isCancelled else { return }
         do {
-            let next = try await GitClient.working.workingChanges(in: URL(fileURLWithPath: session.folder, isDirectory: true))
+            let list = await center.ignoreList(in: session.folder, session.provider)
+            let next = try await GitClient.working.workingChanges(in: URL(fileURLWithPath: session.folder, isDirectory: true), since: base, ignoring: list)
             guard !Task.isCancelled else { return }
             changes = next; problem = nil
         } catch { problem = "The changes could not be read. " + error.localizedDescription }

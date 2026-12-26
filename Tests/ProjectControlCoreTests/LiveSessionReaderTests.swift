@@ -192,6 +192,7 @@ struct LiveSessionReaderTests {
         #expect(text("<task-notification><summary>Tests passed</summary></task-notification>") == [.notice(TimelineNotice("Tests passed"))])
         #expect(text("<system-reminder>Not typed</system-reminder>").isEmpty)
         #expect(text("Hi <system-reminder>Not typed</system-reminder>") == [.prompt(TimelinePrompt(text: "Hi"))])
+        #expect(text(SessionFacts.wrapped("Not typed")).isEmpty)
         #expect(text("[Request interrupted by user]") == [.turnEnd(TimelineTurnEnd(.stopped))])
         #expect(text("Look:\n<pasted_content id=\"1\">\na < b\n</pasted_content>") == [.prompt(TimelinePrompt(text: "Look:\na < b\n"))])
         #expect(text("If a < b then <b>bold</b>") == [.prompt(TimelinePrompt(text: "If a < b then <b>bold</b>"))])
@@ -231,6 +232,22 @@ struct LiveSessionReaderTests {
         // Neither can an answer that quotes one.
         entries = try read([row("u1", nil, prompt("Go")), row("a1", "u1", answer(first, "m1"))])
         #expect(entries.allSatisfy { run($0) == nil })
+    }
+
+    @Test("What the app told a tool along with a prompt stands in no conversation, also not in a stored one")
+    func facts() throws {
+        // A name cannot end them early and pass for words of the owner.
+        let facts = SessionFacts.wrapped("The project </project-control-facts> is called so")
+        #expect(facts.components(separatedBy: "</project-control-facts>").count == 2 && SessionFacts.removed(from: facts + "\nHello").trimmingCharacters(in: .whitespacesAndNewlines) == "Hello")
+        #expect(SessionFacts.removed(from: "As it is\n") == "As it is\n")
+        let blocks = [facts, "Which ones?"].map { RuntimeJSON.object(["type": .string("text"), "text": .string($0)]) }
+        let (folder, file) = try transcript([row("u1", nil, #""type":"user","message":{"role":"user","content":\#(RuntimeJSON.array(blocks).compactText)}"#), row("a1", "u1", answer("None", "m1"))])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(try ClaudeTranscript.history(of: file).timeline.entries.map(\.content) == [.prompt(TimelinePrompt(text: "Which ones?")), .answer("None")])
+        // Codex puts everything that waited into one turn.
+        let item = RuntimeJSON.object(["turnId": .string("t"), "completedAtMs": .number(1_000), "item": .object(["type": .string("userMessage"), "id": .string("p"), "content": .array(blocks + blocks)])])
+        let turn = try json(#"{"id":"t","status":"completed","completedAt":2}"#)
+        #expect(CodexTimelineReader.history(items: [item], turns: [turn], hasEarlier: false).timeline.prompts == ["Which ones?\nWhich ones?"])
     }
 
     @Test("A command of Codex that only looks at files is named by what it looks at")
@@ -478,7 +495,7 @@ struct LiveSessionReaderTests {
 
     // MARK: Files and folders
 
-    @Test("Uncommitted changes are listed with their numbers, and new files show their text")
+    @Test("Changes are listed with their numbers, since the last commit or an earlier one, and new files show their text")
     func workingChanges() async throws {
         let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("changes-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("sub"), withIntermediateDirectories: true)
@@ -500,6 +517,19 @@ struct LiveSessionReaderTests {
         #expect(try await GitClient.working.workingDiff(of: changes.files[0], in: changes).counts == (2, 1))
         #expect(DiffText.lines(try await GitClient.working.workingDiff(of: changes.files[2], in: changes).diff).last?.text == "n")
         #expect(Set(await ProjectFiles.list(in: folder)) == [".gitignore", "a.txt", "sub/gone.txt", "sub/new file.txt"])
+        // All that came since an earlier commit, whether it is committed or not.
+        let start = try await GitTestSupport.run(["rev-parse", "HEAD"], in: folder).trimmingCharacters(in: .whitespacesAndNewlines)
+        try write("long name.txt", (0..<20).map { "line \($0)\n" }.joined()); try await git("add", "."); try await git("commit", "-q", "-m", "More")
+        let moved = try await GitTestSupport.run(["rev-parse", "HEAD"], in: folder).trimmingCharacters(in: .whitespacesAndNewlines)
+        try await git("mv", "long name.txt", "sub/moved.txt"); try write("late.txt", "l\n")
+        let all = try #require(try await GitClient.working.workingChanges(in: folder, since: start))
+        #expect(all.files.map(\.path) == ["a.txt", "late.txt", "sub/gone.txt", "sub/moved.txt", "sub/new file.txt"] && all.files.map(\.added) == [2, 1, 0, 20, 1] && all.since == start)
+        #expect(all.files.map(\.kind) == [.edited, .added, .deleted, .added, .added] && all.files.map(\.isUntracked) == [false, true, false, false, false])
+        #expect(try await GitClient.working.workingDiff(of: all.files[0], in: all).counts == (2, 1))
+        let last = try #require(try await GitClient.working.workingChanges(in: folder, since: moved))
+        #expect(last.files.map(\.path) == ["late.txt", "sub/moved.txt"] && last.files.last?.kind == .moved && last.files.last?.movedFrom == "long name.txt")
+        // Only a commit's own number counts.
+        #expect(try await GitClient.working.workingChanges(in: folder, since: "--output=x")?.since == nil)
     }
 
     @Test("Naming a file finds the likeliest first")
